@@ -900,35 +900,6 @@ fn stand_in_relay(file: &str) -> String {
 }
 
 #[test]
-fn a_retro_the_polish_worker_left_out_is_a_flagged_stand_in() {
-    let fx = Fixture::new("closeout-stand-in-retro");
-    fx.chain();
-    fx.write_plan(&plan_with(&[
-        json!({"outcome": "polish", "skip": ["retro"], "touch": ["src/first-attempt.txt"]}),
-        json!({"outcome": "polish", "touch": ["src/lib.txt"]}),
-    ]));
-    let dir = start(&fx);
-    wait_phase(&fx, &dir, "finished", 90);
-    assert_eq!(of_kind(&dir, "polish_spawned").len(), 2);
-    assert_eq!(of_kind(&dir, "worker_dead").len(), 1);
-    assert!(
-        of_kind(&dir, "template_stand_in").is_empty(),
-        "{:?}",
-        of_kind(&dir, "template_stand_in")
-    );
-    let polish_sha = sha_of(&fx, "fix(001): polish review fixes");
-    let files = files_of(&fx, &polish_sha);
-    assert!(files.contains(&RETRO.to_string()), "{files:?}");
-    assert!(
-        !files.contains(&"src/first-attempt.txt".to_string()),
-        "{files:?}"
-    );
-    assert!(fx.read(RETRO).contains("Stub retro"), "{}", fx.read(RETRO));
-    let body = fs::read_to_string(dir.join("pr-body.md")).unwrap();
-    assert!(!body.contains("**Template stand-in"), "{body}");
-}
-
-#[test]
 fn a_pr_body_the_polish_worker_left_out_is_a_flagged_stand_in() {
     let (fx, dir, body, relayed) = stood_in_run("closeout-stand-in-body", &["body"]);
     assert!(fx.read(RETRO).contains("Stub retro"), "the worker's retro");
@@ -944,46 +915,6 @@ fn a_pr_body_the_polish_worker_left_out_is_a_flagged_stand_in() {
         "{body}"
     );
     assert!(relayed.contains(&stand_in_relay(&path)), "{relayed}");
-}
-
-#[test]
-fn a_polish_worker_that_wrote_neither_gets_both_flagged() {
-    let fx = Fixture::new("closeout-stand-in-both");
-    fx.chain();
-    fx.write_plan(&plan_with(&[
-        json!({"outcome": "polish", "skip": ["retro", "body"], "touch": ["src/first-attempt.txt"]}),
-        json!({"outcome": "polish", "skip": ["body"], "touch": ["src/lib.txt"]}),
-    ]));
-    let dir = start(&fx);
-    wait_phase(&fx, &dir, "finished", 90);
-    assert_eq!(of_kind(&dir, "polish_spawned").len(), 2);
-    assert_eq!(of_kind(&dir, "worker_dead").len(), 1);
-    let polish_sha = sha_of(&fx, "fix(001): polish review fixes");
-    let files = files_of(&fx, &polish_sha);
-    assert!(
-        !files.contains(&"src/first-attempt.txt".to_string()),
-        "{files:?}"
-    );
-    assert!(fx.read(RETRO).contains("Stub retro"), "{}", fx.read(RETRO));
-    let path = dir.join("pr-body.md").display().to_string();
-    let stood = of_kind(&dir, "template_stand_in");
-    assert_eq!(stood.len(), 1, "{stood:?}");
-    assert_eq!(stood[0]["what"], "pr_body");
-    assert_eq!(stood[0]["path"], path.as_str());
-    let body = fs::read_to_string(dir.join("pr-body.md")).unwrap();
-    assert!(
-        body.starts_with(
-            "**Template stand-in:** this PR body is factory's template — the polish worker wrote none.\n\n## PRD-001 — fixture\n"
-        ),
-        "{body}"
-    );
-    let out = factory(&fx, &["wait", &run_id(&dir), "--replay"]);
-    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
-    assert!(
-        stdout(&out).contains(&stand_in_relay(&path)),
-        "{}",
-        stdout(&out)
-    );
 }
 
 #[test]
@@ -2086,6 +2017,35 @@ fn proceed_to_the_dead_polish_block_ships_without_a_third_worker() {
 }
 
 #[test]
+fn proceed_past_dead_polish_workers_flags_both_template_stand_ins() {
+    let fx = Fixture::new("closeout-polish-proceed-stand-ins");
+    fx.chain();
+    fx.write_plan(&plan_with(&[step("dead"), step("dead")]));
+    let dir = start(&fx);
+    let blocked = wait_block(&fx, &dir, 90);
+    assert_eq!(blocked["question"], "Two polish workers died");
+    wait_parked(&fx, &dir, 1, 30);
+    answer(&fx, "BLOCK-1", "proceed");
+    wait_phase(&fx, &dir, "finished", 90);
+    let stood = of_kind(&dir, "template_stand_in");
+    let whats: Vec<&str> = stood.iter().filter_map(|e| e["what"].as_str()).collect();
+    assert_eq!(whats, ["retro", "pr_body"], "{stood:?}");
+    assert_eq!(stood[0]["path"], RETRO);
+    assert!(
+        fx.read(RETRO).starts_with("# Retro — PRD-001"),
+        "{}",
+        fx.read(RETRO)
+    );
+    let body = fs::read_to_string(dir.join("pr-body.md")).unwrap();
+    assert!(
+        body.starts_with(&format!(
+            "**Template stand-ins:** this PR body and the retro (`{RETRO}`) are factory's templates — the polish worker wrote neither.\n\n## PRD-001 — fixture\n"
+        )),
+        "{body}"
+    );
+}
+
+#[test]
 fn two_dead_polish_workers_block_and_the_answer_spawns_a_third() {
     let fx = Fixture::new("closeout-polish-dead");
     fx.chain();
@@ -2940,9 +2900,19 @@ fn polish_worker_that_ends_its_turn_twice_blocks_and_never_ships() {
     wait_phase(&fx, &dir, "waiting-owner", 30);
     assert_eq!(blocked["phase"], "polish");
     assert_eq!(blocked["question"], "Two polish workers died");
-    let body = block_body(&fx, "BLOCK-1");
-    assert!(body.contains("return block"), "{body}");
-    assert!(body.contains("retro.md"), "{body}");
+    let notes = fx.log_of("note");
+    let causes: Vec<&str> = notes
+        .iter()
+        .filter(|e| e["title"] == "Dead polish worker")
+        .filter_map(|e| e["body"].as_str())
+        .collect();
+    assert_eq!(causes.len(), 2, "{notes:#?}");
+    assert!(
+        causes
+            .iter()
+            .all(|b| b.ends_with("without a STATUS: return block.")),
+        "{causes:?}"
+    );
     assert!(of_kind(&dir, "shipped").is_empty());
     assert_eq!(count_subject(&fx, "fix(001): polish review fixes"), 0);
     assert!(gh_calls(&fx, "pr create").is_empty());

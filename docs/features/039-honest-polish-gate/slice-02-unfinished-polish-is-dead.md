@@ -61,3 +61,10 @@ The two authorized stand-in tests are rewritten to the respawn behaviour; `a_pr_
 §8 QA plan row **FR-2**: run `cargo test --test closeout polish_worker_that_ends_its_turn`, the transcript showing no-STATUS and no-retro workers respawn on a reset lane, then block, and never land, including through a driver restart.
 
 **Acceptance:** after the checkpoint, the FR-2 row has its transcript in this slice's Progress.
+
+**Code-review fixes (2026-12-22).**
+- `unfinished()` let `STATUS: failed` without `retro.md` land as a finished polish. Any status but `blocked` without a retro now counts as unfinished (AD-5), with a unit case.
+- The "Two polish workers died" block still told the owner to fix the environment, which is wrong for a worker that ended its turn early. Its Happened line points at the `Dead polish worker` notes for the cause, and option 1 and the recommendation cover both cases.
+- The two-deaths test asserted strings that are fixed text in the block body. It now asserts each `Dead polish worker` note ends with the no-`STATUS:` cause.
+- Ship's template-retro stand-in, kept for the `proceed` path, had lost its only integration test. `proceed_past_dead_polish_workers_flags_both_template_stand_ins` now pins the `retro` and `pr_body` events, the template retro and the combined "Template stand-ins:" line.
+- Prune: removed `a_retro_the_polish_worker_left_out_is_a_flagged_stand_in` (covered by `polish_worker_that_ends_its_turn_without_retro_respawns_without_stand_in`, which asserts the same and the note's cause) and `a_polish_worker_that_wrote_neither_gets_both_flagged` (its dead no-retro half is covered by the same test, the body flag and relay by `a_pr_body_the_polish_worker_left_out_is_a_flagged_stand_in`, the combined line by the new proceed test). Both were in `authorized_tests`, and their names described behaviour they no longer asserted.

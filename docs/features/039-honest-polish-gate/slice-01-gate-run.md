@@ -61,3 +61,6 @@
 §8 QA plan row **FR-1**: run `cargo test --test docs_lifecycle gate_run`, the transcript showing `--run` exits with the gate's status, `--full` stops at the first red, the numeric positional names the mistake, and the bare print is unchanged.
 
 **Acceptance:** after the checkpoint, the FR-1 row has its transcript in this slice's Progress.
+
+**Code-review fixes (2026-12-22).**
+- The test harness's PATH mirror ignored a failed symlink, then cached the partial mirror in `CARGO_TARGET_TMPDIR` for every later run. It now fails on the symlink (`tests/harness/mod.rs`), so a transient error never becomes a permanent "command not found".

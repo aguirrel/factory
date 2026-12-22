@@ -683,7 +683,7 @@ fn isolate_host_dir(base: &Path, dir: &Path) -> PathBuf {
         if name.to_str().is_some_and(|n| hidden.contains(&n)) {
             continue;
         }
-        let _ = std::os::unix::fs::symlink(entry.path(), tmp.join(&name));
+        std::os::unix::fs::symlink(entry.path(), tmp.join(&name)).expect("mirror host binary");
     }
     if fs::rename(&tmp, &dest).is_err() {
         let _ = fs::remove_dir_all(&tmp);

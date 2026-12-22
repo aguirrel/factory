@@ -67,3 +67,7 @@ Update only the authorized tests listed above: insert the closeout gate events b
 §8 QA plan row **FR-3**: run `cargo test --test closeout closeout_gate`, the transcript showing a red tip parks before ship with no push, the answer re-runs and ships, and an unchanged tip is a cached `kind = closeout` row.
 
 **Acceptance:** after the checkpoint, the FR-3 row has its transcript in this slice's Progress.
+
+**Code-review fixes (2026-12-22).**
+- `CLOSEOUT_GATE_RED` sat under the comment for blocks whose `proceed` answer the driver reads. It now has its own line: any answer re-runs the gate.
+- The `GateRun` doc comment gave the checkpoint log as `runs/<id>/gates/…` and the closeout log as `gates/…`. Both are run-dir relative, and the comment now says so.

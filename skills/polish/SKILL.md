@@ -144,7 +144,7 @@ Run the gate:
 factory docs gate --run --full
 ```
 
-Its exit code is the verdict. Without the tool, or when it exits 1, use what `CLAUDE.md` / `AGENTS.md` / `.ai/guidelines/` names — and if nothing names one, say so rather than inventing one. That is a `/gate` job, not a polish job.
+Its exit code is the verdict. Anything but 0 is red, and red is yours to fix. Without the tool, or when it says `no gate declared`, use what `CLAUDE.md` / `AGENTS.md` / `.ai/guidelines/` names — and if nothing names one, say so rather than inventing one. That is a `/gate` job, not a polish job.
 
 ## 6. Park
 

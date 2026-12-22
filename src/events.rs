@@ -128,7 +128,7 @@ pub enum EventKind {
         n: u32,
         covers: Vec<u32>,
     },
-    /// `log` is `runs/<id>/gates/<n>-<attempt>.log`, or `gates/closeout-<attempt>.log` when `site` is `"closeout"`.
+    /// `log` is relative to the run dir: `gates/<n>-<attempt>.log`, or `gates/closeout-<attempt>.log` when `site` is `"closeout"`.
     GateRun {
         n: u32,
         attempt: u32,

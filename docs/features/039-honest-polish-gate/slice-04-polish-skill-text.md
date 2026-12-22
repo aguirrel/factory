@@ -45,3 +45,6 @@
 §8 QA plan row **FR-4**: run `cargo test --test skills_bundle polish`, the transcript showing the skill and contract carry the `--run --full`, headless-turn and dead-worker lines.
 
 **Acceptance:** after the checkpoint, the FR-4 row has its transcript in this slice's Progress.
+
+**Code-review fixes (2026-12-22).**
+- §5 said "Its exit code is the verdict", then "when it exits 1, use what CLAUDE.md names". Under `--run` a red gate usually exits 1, so a worker would go hunting for another gate. The fallback now keys on `no gate declared`, and the pin test checks it (AD-4). `skills/bundle.lock` relocked at 0.21.5.

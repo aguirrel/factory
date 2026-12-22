@@ -53,6 +53,8 @@ const INFRA: &str = "CI did not run to a verdict";
 const TIMEOUT: &str = "CI still pending after";
 /// A `proceed` to one of these ends the watch: the checks are the owner's.
 const ENDS_WATCH: [&str; 5] = [CHECKS_UNREADABLE, VIEW_UNREADABLE, FLAKY, INFRA, TIMEOUT];
+
+/// No answer skips this block: any answer re-runs the gate.
 const CLOSEOUT_GATE_RED: &str = "Closeout gate red on the polish tip";
 
 pub fn run(
@@ -208,13 +210,13 @@ fn polish(
                 })
                 .collect();
             let body = format!(
-                "**Happened:** {} polish workers exited without a result or a block, or ended its turn without its return block or `retro.md`: {}. \
+                "**Happened:** {} polish workers died: each exited without a result or a block, or ended its turn without its return block or `retro.md` (the agent log's `Dead polish worker` notes say which): {}. \
                  Every slice is done and the last checkpoint is committed; the driver's once-only respawn is spent. \
                  Streams and stderr are under `{}/`.\n\
                  **Options:**\n\
-                 1. read the last worker's `.stderr` and `.jsonl`, fix the environment (login, PATH, quota) and answer this block — a fresh polish worker runs\n\
+                 1. read the last worker's `.stderr` and `.jsonl`, fix what they show (login, PATH or quota when it died before its first tool call; the pack or the skill when it ended its turn early) and answer this block — a fresh polish worker runs\n\
                  2. run `/polish` by hand, write `retro.md` and `runs/<id>/pr-body.md`, run `factory docs set NNN reviewed=<date>`, commit, and answer this block with `proceed` — the driver ships from there, no polish worker\n\
-                 **Recommended:** 1 — a worker that dies before its first tool call is the environment's fault, not the review's.\n",
+                 **Recommended:** 1 — a worker that dies before its first tool call is the environment's fault, and one that ends its turn early will do it again under the same prompt.\n",
                 dead.len(),
                 sessions.join(", "),
                 worker::dir(run.dir()).display(),
@@ -2944,10 +2946,11 @@ struct DeadWorker<'a> {
 fn unfinished(summary: &Summary, lane_dir: &Path, board: &Status) -> Option<&'static str> {
     match summary.status_hint {
         None => Some("without a STATUS: return block"),
-        Some(StatusHint::Done) if !lane_dir.join(&board.dir).join("retro.md").is_file() => {
+        Some(StatusHint::Blocked) => None,
+        Some(_) if !lane_dir.join(&board.dir).join("retro.md").is_file() => {
             Some("without writing retro.md")
         }
-        _ => None,
+        Some(_) => None,
     }
 }
 
@@ -3494,9 +3497,15 @@ mod tests {
             status_hint: Some(StatusHint::Blocked),
             ..Default::default()
         };
+        let failed = Summary {
+            has_result: true,
+            status_hint: Some(StatusHint::Failed),
+            ..Default::default()
+        };
 
         assert!(unfinished(&no_status, tmp.path(), &board).is_some());
         assert!(unfinished(&done, tmp.path(), &board).is_some());
+        assert!(unfinished(&failed, tmp.path(), &board).is_some());
         assert!(unfinished(&blocked, tmp.path(), &board).is_none());
 
         fs::write(feat.join("retro.md"), "# Retro\n").unwrap();

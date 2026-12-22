@@ -740,6 +740,11 @@ fn polish_skill_runs_the_gate_with_run_full() {
         !fix.contains("prints it"),
         "polish §5 must not say the gate command prints it"
     );
+    assert_unique_passage("polish §5", &fix, "when it says `no gate declared`");
+    assert!(
+        !fix.contains("when it exits 1"),
+        "polish §5 must not read a red gate's exit 1 as no gate"
+    );
 }
 
 #[test]
