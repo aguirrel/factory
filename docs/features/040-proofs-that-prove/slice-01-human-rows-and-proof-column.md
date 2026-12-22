@@ -3,7 +3,7 @@
 **Source**: [`prd.md`](prd.md) → §3 FR-1, §5 FR-3, §10 QA plan. **Depends on**: — (the spine: slices 02 and 03 edit the same pack, driver, stub and contract lines this one rewrites)
 **Created**: 2026-12-22
 
-**Progress**: _(written as it lands — what was built, the gate numbers, what a review caught)_
+**Progress**: Human rows now owe evidence and named-test checks (`src/pack.rs`, `src/checkpoint.rs`, `assets/contract-checkpoint.md`, `tests/stubs/claude`, `tests/asset_text.rs`, `tests/checkpoints.rs`, `tests/checkpoint_send_back.rs`), and the QA Proof column matches by its first whitespace-separated word `Proof` · inner loop: 2 runs, 1 red, 4 min — caught: `clippy::useless-vec` in `tests/checkpoint_send_back.rs` · deviations: none
 
 **Slice**: A `Human? = yes` QA row stops being "deferred" at checkpoints. The driver demands its evidence directory and checks its named tests like any other row, and the person judges the capture on top. The QA Proof column is found when its header's first word is `Proof`, so PRD-036's named-test check runs on PRDs made from the template. Widths (FR-2) are slice 02's. The skill and contract rules of FR-4 to FR-6 are slice 03's.
 

@@ -1129,9 +1129,11 @@ pub fn qa_rows(prd: &str, named: Option<&[String]>) -> (String, Vec<QaRow>) {
         .iter()
         .find_map(|h| cells(h).iter().position(|c| *c == "Human?"))
         .unwrap_or(3);
-    let proof_col = header
-        .iter()
-        .find_map(|h| cells(h).iter().position(|c| *c == "Proof"));
+    let proof_col = header.iter().find_map(|h| {
+        cells(h)
+            .iter()
+            .position(|c| c.split_whitespace().next() == Some("Proof"))
+    });
     let body: Vec<(&str, String)> = lines
         .iter()
         .filter_map(|l| row_id(l).map(|id| (*l, id)))
@@ -1158,7 +1160,7 @@ pub fn qa_rows(prd: &str, named: Option<&[String]>) -> (String, Vec<QaRow>) {
         out.push(format!(
             "{line} key: `{key}`{}",
             if human {
-                " (deferred: Human? = yes)"
+                " (Human? = yes: evidence owed, a person also judges it)"
             } else {
                 ""
             }
@@ -1540,7 +1542,9 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("| yes | key: `FR-7` (deferred: Human? = yes)"),
+            text.contains(
+                "| yes | key: `FR-7` (Human? = yes: evidence owed, a person also judges it)"
+            ),
             "{text}"
         );
         assert!(!text.contains("| Step"), "{text}");
@@ -1551,21 +1555,28 @@ mod tests {
     }
 
     #[test]
-    fn qa_rows_captures_only_exact_proof_header() {
+    fn qa_rows_finds_the_proof_column_by_its_first_word() {
         let key = format!("{}-{}", "FR", 1);
-        let exact = format!(
-            "| FR | Proof | Evidence | Human? |\n|---|---|---|---|\n| {key} | run PendingTrayTimingTest | log | no |\n"
-        );
-        let (_, rows) = qa_rows(&exact, None);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].proof.as_deref(), Some("run PendingTrayTimingTest"));
-
-        let prefixed = format!(
-            "| FR | Proof on the real surface | Evidence | Human? |\n|---|---|---|---|\n| {key} | run PendingTrayTimingTest | log | no |\n"
-        );
-        let (_, rows) = qa_rows(&prefixed, None);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].proof, None);
+        for header in ["Proof", "Proof on the real surface"] {
+            let table = format!(
+                "| FR | {header} | Evidence | Human? |\n|---|---|---|---|\n| {key} | run PendingTrayTimingTest | log | no |\n"
+            );
+            let (_, rows) = qa_rows(&table, None);
+            assert_eq!(rows.len(), 1, "{header}");
+            assert_eq!(
+                rows[0].proof.as_deref(),
+                Some("run PendingTrayTimingTest"),
+                "{header}"
+            );
+        }
+        for header in ["Proofs", "Proofreading"] {
+            let table = format!(
+                "| FR | {header} | Evidence | Human? |\n|---|---|---|---|\n| {key} | run PendingTrayTimingTest | log | no |\n"
+            );
+            let (_, rows) = qa_rows(&table, None);
+            assert_eq!(rows.len(), 1, "{header}");
+            assert_eq!(rows[0].proof, None, "{header}");
+        }
     }
 
     #[test]

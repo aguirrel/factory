@@ -1628,7 +1628,7 @@ fn settle(
 
 pub use crate::evidence::rotate_stale_evidence;
 
-/// The keys of the handed rows not marked human whose `cp-{n}/<key>/` under `evidence` is missing or empty.
+/// The keys of the handed rows whose `cp-{n}/<key>/` under `evidence` is missing or empty.
 /// `evidence`, `cp-{n}` and `<key>` must be real directories, not links, and `<key>` must hold an entry that is not a
 /// link, so no link can lend another dir's files.
 fn unproven_rows(evidence: &Path, n: u32, rows: &[QaRow]) -> Vec<String> {
@@ -1636,7 +1636,6 @@ fn unproven_rows(evidence: &Path, n: u32, rows: &[QaRow]) -> Vec<String> {
     let cp = evidence.join(format!("cp-{n}"));
     let base = real_dir(evidence) && real_dir(&cp);
     rows.iter()
-        .filter(|r| !r.human)
         .filter(|r| {
             let dir = cp.join(&r.key);
             !(base
@@ -1853,9 +1852,6 @@ fn missing_named_tests(tree: &Path, rows: &[QaRow]) -> Vec<MissingNamedTests> {
     let mut row_tokens: Vec<(&str, Vec<String>)> = Vec::new();
     let mut remaining: Vec<String> = Vec::new();
     for r in rows {
-        if r.human {
-            continue;
-        }
         let Some(proof) = r.proof.as_deref() else {
             continue;
         };
@@ -2025,23 +2021,20 @@ fn handed_line(rows: &[QaRow]) -> String {
     if rows.is_empty() {
         return "0 rows handed".to_string();
     }
-    let keys = |human: bool| -> Vec<&str> {
-        rows.iter()
-            .filter(|r| r.human == human)
-            .map(|r| r.key.as_str())
-            .collect()
-    };
+    let all: Vec<&str> = rows.iter().map(|r| r.key.as_str()).collect();
+    let human: Vec<&str> = rows
+        .iter()
+        .filter(|r| r.human)
+        .map(|r| r.key.as_str())
+        .collect();
     let mut line = format!(
-        "{} row{} handed",
+        "{} row{} handed, evidence owed for {}",
         rows.len(),
-        if rows.len() == 1 { "" } else { "s" }
+        if rows.len() == 1 { "" } else { "s" },
+        all.join(", "),
     );
-    let (owed, deferred) = (keys(false), keys(true));
-    if !owed.is_empty() {
-        line += &format!(", evidence owed for {}", owed.join(", "));
-    }
-    if !deferred.is_empty() {
-        line += &format!(", deferred (Human? = yes): {}", deferred.join(", "));
+    if !human.is_empty() {
+        line += &format!("; a person also judges {}", human.join(", "));
     }
     line
 }

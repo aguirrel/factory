@@ -2263,7 +2263,7 @@ fn one_fr_with_three_rows_needs_three_directories() {
 }
 
 #[test]
-fn a_human_row_needs_no_evidence() {
+fn a_human_row_owes_evidence() {
     let fx = Fixture::new("cp-ev-human");
     fx.chain();
     let table = rows_table(&[("FR-1", "no"), ("FR-2", "yes")]);
@@ -2275,6 +2275,7 @@ fn a_human_row_needs_no_evidence() {
     fx.write_plan(&[
         done(),
         done(),
+        with_evidence(json!({"FR-2": "absent"})),
         step("checkpoint"),
         done(),
         step("checkpoint"),
@@ -2282,31 +2283,24 @@ fn a_human_row_needs_no_evidence() {
     let dir = start(&fx);
     wait_phase(&fx, &dir, "finished", 90);
 
-    assert_eq!(
-        prompts(&fx),
-        [
-            build(1),
-            build(2),
-            checkpoint(1),
-            build(3),
-            checkpoint(2),
-            polish()
-        ],
+    sent_back_once(&fx, &dir, "with no evidence for FR-2");
+    assert!(dir.join("evidence/cp-1/FR-2/proof.txt").is_file());
+    assert!(
+        of_kind(&dir, "checkpoint_done").iter().any(|e| e["n"] == 1),
         "{}",
         driver_log(&dir)
     );
-    assert!(!dir.join("evidence/cp-1/FR-2").exists());
     assert!(
         driver_log(&dir).contains(
-            "checkpoint 1: 2 rows handed, evidence owed for FR-1, deferred (Human? = yes): FR-2"
+            "checkpoint 1: 2 rows handed, evidence owed for FR-1, FR-2; a person also judges FR-2"
         ),
         "{}",
         driver_log(&dir)
     );
     assert!(
-        record_body(&fx, "CP-1").contains("FR-2: deferred (Human? = yes)"),
+        record_body(&fx, "CP-2").contains("FR-2: cp-1/FR-2/proof.txt (Human? = yes)"),
         "{}",
-        record_body(&fx, "CP-1")
+        record_body(&fx, "CP-2")
     );
 }
 

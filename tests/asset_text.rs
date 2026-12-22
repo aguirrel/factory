@@ -103,7 +103,7 @@ fn checkpoint_evidence_goes_in_one_directory_per_row_key() {
     for needle in [
         "Each row's evidence lives in its own directory, `$FACTORY_EVIDENCE/cp-{n}/<key>/`, where `<key>` is the `key:` the row carries under `# QA rows`",
         "a harness that saves elsewhere copies what it wrote into the row's directory",
-        "every row not marked `(deferred: Human? = yes)` left a non-empty directory there",
+        "every handed row left a non-empty directory there, a real directory holding files, not links, and sends the checkpoint back when one did not; a Human row also goes to a person",
     ] {
         assert_unique_passage("checkpoint Prove step", prove, needle);
     }
@@ -114,7 +114,7 @@ fn checkpoint_evidence_goes_in_one_directory_per_row_key() {
     );
     for needle in [
         "lists each handed row by its key with its evidence (`<key>: cp-{n}/<key>/<file>`)",
-        "a deferred row as `<key>: deferred (Human? = yes)`",
+        "a Human row as `<key>: cp-{n}/<key>/<file> (Human? = yes)`",
         "reads `0 rows handed` when the pack handed none",
     ] {
         assert_unique_passage("checkpoint Record step", record, needle);
