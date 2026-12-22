@@ -45,3 +45,31 @@ Written by `/deliver` in the closeout commit, from the agent's side of the run.
 ## Score
 
 4/5. The spine landed clean, with one checkpoint and no red gate. But two width-parsing gaps and a revert trap in the new contract text reached polish, because no slice's Acceptance exercised a separator or a nested capture.
+
+## Numbers
+
+<!-- factory:numbers -->
+| role | workers | own | subagents | weighted | minutes | turns |
+|---|---:|---:|---:|---:|---:|---:|
+| build | 3 | 1432637 | — | 1432637 | 24 | 93 |
+| checkpoint | 1 | 127837 | 0 | 127837 | 1 | 9 |
+| polish | 1 | 505718 | 318754 | 824472 | 12 | 29 |
+| total | 5 | 2066192 | 318754 | 2384945 | 36 | 131 |
+
+Knobs: build agy:gemini-4-neon-high/high user · fix claude:opus/high user · checkpoint claude:opus/high user · polish claude:opus/high user · budget 30000000 default · lanes 4 · factory 0.22.0 · agy 1.5.25 · claude 2.1.337
+
+Hypothesis: none
+
+quality: gate_red 0 · worker_gate_red 0 · fix_commits 0 · ci_red_rounds 0 · ci_reruns 0 · findings high=0 medium=3 low=5 fixed=7 parked=0 · decisions 4 decide 1 blocks 0
+
+Pack (build): slice 7426 · prd_sections 5830 · log 53 · outline 6096 · lookup 1115 · contract 2920 · autonomy 9186 · lane_env 200 · inner_loop 191 · total 33018 · start_context 12915
+
+Compared with:
+
+| run | feature | weighted | slices | per slice | lines changed | per line | comment share | id hits |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 040-20261222-934f (this run) | 040 | 2384945 | 3 | 794982 | 1049 | 2274 | 1.6% | 0 |
+| 039-20261222-e705 | 039 | 5193060 | 4 | 1298265 | 2230 | 2329 | 0.8% | 0 |
+| 038-20261205-8160 | 038 | 949431 | 1 | 949431 | 896 | 1060 | 3.0% | 0 |
+| 037-20261205-825e | 037 | 2116920 | 1 | 2116920 | 1303 | 1625 | 0.3% | 0 |
+<!-- /factory:numbers -->

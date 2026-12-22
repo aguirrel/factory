@@ -1,5 +1,7 @@
-status = "ready"
+status = "shipped"
 reviewed = "2026-12-22"
+reviewed_head = "7db3fd330789f028b70201d957ebd4d36201e4f1"
+shipped = "2026-12-22"
 
 [slices.1]
 status = "done"
