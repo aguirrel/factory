@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use crate::answers;
-use crate::checkpoint::{Landed, Outcome};
+use crate::checkpoint::{self, GateSite, Landed, Outcome};
 use crate::ci::{self, CheckRow, Checks, CiRun, Verdict};
 use crate::cli::report::{self, Report};
 use crate::cli::run::load_preflight;
@@ -53,6 +53,7 @@ const INFRA: &str = "CI did not run to a verdict";
 const TIMEOUT: &str = "CI still pending after";
 /// A `proceed` to one of these ends the watch: the checks are the owner's.
 const ENDS_WATCH: [&str; 5] = [CHECKS_UNREADABLE, VIEW_UNREADABLE, FLAKY, INFRA, TIMEOUT];
+const CLOSEOUT_GATE_RED: &str = "Closeout gate red on the polish tip";
 
 pub fn run(
     run: &mut Run,
@@ -123,6 +124,9 @@ pub fn run(
         return Ok(o);
     }
     let local = ci_mode(run, cfg) == CiMode::Local;
+    if !shipped && let Some(o) = closeout_gate(run, docs, board, out)? {
+        return Ok(o);
+    }
     if !shipped && let Some(o) = ship(run, docs, board, out)? {
         return Ok(o);
     }
@@ -1302,6 +1306,89 @@ fn testguard_after_land(
         )?;
     }
     Ok(None)
+}
+
+// ── closeout gate ───────────────────────────────────────────────────────────
+
+fn closeout_gate(
+    run: &mut Run,
+    docs: &Docs,
+    board: &Status,
+    out: &mut dyn Write,
+) -> Result<Option<Outcome>> {
+    let repo = run.state().repo.clone();
+    let feature_dir = repo.join(&board.dir);
+    let _ = checkpoint::reap_active_gate(run, out)?;
+    let gate = docs.gate()?.trim().to_string();
+    let final_cmd = docs.gate_final()?;
+    let lane = closeout_lane(board);
+
+    run.reload()?;
+    if run.state().stop_requested {
+        return Ok(Some(Outcome::Stopped));
+    }
+    let (lane_dir, lane_def) = scheduler::prepare_lane(run, lane, true, out)?;
+    let gate_result = checkpoint::gate_once(
+        run,
+        &lane_dir,
+        &lane_def.env_for(&lane_dir),
+        &gate,
+        GateSite::Closeout,
+        false,
+        out,
+    )?;
+    let failed = if gate_result.red {
+        Some((gate.as_str(), gate_result))
+    } else if let Some(ref fcmd) = final_cmd {
+        run.reload()?;
+        if run.state().stop_requested {
+            return Ok(Some(Outcome::Stopped));
+        }
+        let (lane_dir, lane_def) = scheduler::prepare_lane(run, lane, true, out)?;
+        let final_result = checkpoint::gate_once(
+            run,
+            &lane_dir,
+            &lane_def.env_for(&lane_dir),
+            fcmd,
+            GateSite::Closeout,
+            false,
+            out,
+        )?;
+        final_result.red.then_some((fcmd.as_str(), final_result))
+    } else {
+        None
+    };
+
+    let Some((failed_cmd, result)) = failed else {
+        return Ok(None);
+    };
+    let tail = fs::read_to_string(&result.log).unwrap_or_default();
+    let quoted: String = crate::pack::tail(&tail, 40)
+        .lines()
+        .map(|l| format!("  {l}\n"))
+        .collect();
+    let oom = result
+        .oom_cap
+        .as_deref()
+        .map(|cap| format!(" (hit memory cap {cap})"))
+        .unwrap_or_default();
+    let body = format!(
+        "**Happened:** the closeout gate (`{failed_cmd}`) was red on the polish tip{oom}. \
+         No ship and no push happened. The transcript ({log}) ends:\n{quoted}\
+         **Options:**\n\
+         1. fix the failure on the feature branch, commit, and answer this block — the driver re-runs the gate and ships on green\n\
+         2. answer this block without a fix — the driver re-runs the gate as is\n\
+         **Recommended:** 1 — the polish commit left the tip red, so the failure needs a fix commit before the branch ships.\n",
+        log = result.log.display(),
+    );
+    Ok(Some(block(
+        run,
+        &feature_dir,
+        "pr",
+        CLOSEOUT_GATE_RED,
+        &body,
+        out,
+    )?))
 }
 
 // ── ship ────────────────────────────────────────────────────────────────────

@@ -303,6 +303,8 @@ fn each_done_slice_lands_as_one_commit_from_its_lane() {
             "collect_done",
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "shipped",
             "pr_opened",
             "ci_green",

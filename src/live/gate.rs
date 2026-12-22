@@ -82,11 +82,17 @@ fn tail(text: &[u8]) -> Vec<String> {
         .collect()
 }
 
-fn gate_key(kind: &EventKind) -> Option<(u32, u32)> {
+fn gate_key(kind: &EventKind) -> Option<(Option<&str>, u32, u32)> {
     match kind {
-        EventKind::GateStarted { n, attempt, .. }
-        | EventKind::GateRun { n, attempt, .. }
-        | EventKind::GateCached { n, attempt, .. } => Some((*n, *attempt)),
+        EventKind::GateStarted {
+            n, attempt, site, ..
+        }
+        | EventKind::GateRun {
+            n, attempt, site, ..
+        }
+        | EventKind::GateCached {
+            n, attempt, site, ..
+        } => Some((site.as_deref(), *n, *attempt)),
         _ => None,
     }
 }
@@ -104,11 +110,15 @@ pub fn gate(ctx: &Ctx) -> Value {
         return Value::Null;
     };
     let newest = &events[at];
-    let Some((n, attempt)) = gate_key(&newest.kind) else {
+    let Some((site, n, attempt)) = gate_key(&newest.kind) else {
         return Value::Null;
     };
     let started: Option<&Event> = events[..=at].iter().rev().find(|e| {
-        matches!(&e.kind, EventKind::GateStarted { n: sn, attempt: sa, .. } if (*sn, *sa) == (n, attempt))
+        matches!(
+            &e.kind,
+            EventKind::GateStarted { n: sn, attempt: sa, site: ssite, .. }
+                if (ssite.as_deref(), *sn, *sa) == (site, n, attempt)
+        )
     });
     let (running, red, minutes, cached, log) = match &newest.kind {
         EventKind::GateStarted { log, .. } => (ctx.state.driver_alive(), None, None, false, log),
@@ -123,16 +133,17 @@ pub fn gate(ctx: &Ctx) -> Value {
         _ => None,
     });
     let prev_result = events[..at].iter().rposition(|e| is_result(&e.kind));
-    let fix_empty = events[prev_result.map_or(0, |i| i + 1)..]
-        .iter()
-        .any(|e| matches!(e.kind, EventKind::FixEmpty { n: Some(fn_), .. } if fn_ == n));
+    let fix_empty = site.is_none()
+        && events[prev_result.map_or(0, |i| i + 1)..]
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::FixEmpty { n: Some(fn_), .. } if fn_ == n));
 
     let read = run_file(ctx, log).and_then(|p| read_log(&p));
     let excerpt = match (&read, red) {
         (Some(r), Some(true)) => excerpt_json(&excerpt::excerpt(&r.text, &patterns(ctx))),
         _ => Value::Null,
     };
-    json!({
+    let mut v = json!({
         "n": n,
         "attempt": attempt,
         "cmd": cmd,
@@ -146,7 +157,11 @@ pub fn gate(ctx: &Ctx) -> Value {
         "tail": read.as_ref().map(|r| tail(&r.text)),
         "excerpt": excerpt,
         "fixEmpty": fix_empty,
-    })
+    });
+    if let Some(site) = site {
+        v["site"] = json!(site);
+    }
+    v
 }
 
 /// The newest `ci/<round>.log`, when it was written for the newest `ci_red` up to `seq`.

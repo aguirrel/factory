@@ -129,7 +129,7 @@ pub fn run(
             &lane_dir,
             &lane_def.env_for(&lane_dir),
             &gate,
-            n,
+            GateSite::Checkpoint(n),
             ran_red_gate,
             out,
         )?;
@@ -147,7 +147,7 @@ pub fn run(
                 &lane_dir,
                 &lane_def.env_for(&lane_dir),
                 fcmd,
-                n,
+                GateSite::Checkpoint(n),
                 ran_red_final,
                 out,
             )?;
@@ -646,12 +646,62 @@ fn await_quota(run: &mut Run, out: &mut dyn Write) -> Result<Option<Outcome>> {
     }
 }
 
-struct GateResult {
-    red: bool,
-    cached: bool,
-    attempt: u32,
-    log: PathBuf,
-    oom_cap: Option<String>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GateSite {
+    Checkpoint(u32),
+    Closeout,
+}
+
+impl GateSite {
+    fn kind(self) -> &'static str {
+        match self {
+            GateSite::Checkpoint(_) => "checkpoint",
+            GateSite::Closeout => "closeout",
+        }
+    }
+
+    fn checkpoint(self) -> Option<u32> {
+        match self {
+            GateSite::Checkpoint(n) => Some(n),
+            GateSite::Closeout => None,
+        }
+    }
+
+    fn event_n(self) -> u32 {
+        match self {
+            GateSite::Checkpoint(n) => n,
+            GateSite::Closeout => 0,
+        }
+    }
+
+    fn event_site(self) -> Option<String> {
+        match self {
+            GateSite::Checkpoint(_) => None,
+            GateSite::Closeout => Some("closeout".to_string()),
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            GateSite::Checkpoint(n) => format!("checkpoint {n}"),
+            GateSite::Closeout => "closeout".to_string(),
+        }
+    }
+
+    fn slug(self) -> String {
+        match self {
+            GateSite::Checkpoint(n) => n.to_string(),
+            GateSite::Closeout => "closeout".to_string(),
+        }
+    }
+}
+
+pub(crate) struct GateResult {
+    pub(crate) red: bool,
+    pub(crate) cached: bool,
+    pub(crate) attempt: u32,
+    pub(crate) log: PathBuf,
+    pub(crate) oom_cap: Option<String>,
 }
 
 fn reds_in_a_row(run: &Run, n: u32, cmd: &str, gate: &str) -> Result<(u32, u32)> {
@@ -672,6 +722,7 @@ fn reds_in_a_row(run: &Run, n: u32, cmd: &str, gate: &str) -> Result<(u32, u32)>
                 attempt,
                 cmd: ev_cmd,
                 red,
+                site: None,
                 ..
             }
             | EventKind::GateCached {
@@ -679,6 +730,7 @@ fn reds_in_a_row(run: &Run, n: u32, cmd: &str, gate: &str) -> Result<(u32, u32)>
                 attempt,
                 cmd: ev_cmd,
                 red,
+                site: None,
                 ..
             } if m == n => {
                 let effective = if ev_cmd.is_empty() {
@@ -722,12 +774,12 @@ fn reds_in_a_row(run: &Run, n: u32, cmd: &str, gate: &str) -> Result<(u32, u32)>
     Ok((reds, fixes))
 }
 
-fn gate_once(
+pub(crate) fn gate_once(
     run: &mut Run,
     lane: &Path,
     env: &[(String, String)],
     gate: &str,
-    n: u32,
+    site: GateSite,
     trust_red: bool,
     out: &mut dyn Write,
 ) -> Result<GateResult> {
@@ -735,13 +787,18 @@ fn gate_once(
         .db()
         .gates(run.id().as_str())?
         .iter()
-        .filter(|g| g.checkpoint == Some(n))
+        .filter(|g| match site {
+            GateSite::Checkpoint(n) => g.checkpoint == Some(n),
+            GateSite::Closeout => g.kind == "closeout" && g.checkpoint.is_none(),
+        })
         .count() as u32
         + 1;
     let index = run.dir().join("gate-index");
     let key = gatecache::tree_key(lane, &index, gate)?;
     let mut cache = GateCache::load(run.dir())?;
     let at = clock::now_rfc3339();
+    let label = site.label();
+    let slug = site.slug();
     let fits = |h: &Entry| !h.red || trust_red;
     if let Some(hit) = cache.get(&key).filter(|h| fits(h)).cloned() {
         let failure = if hit.red {
@@ -752,29 +809,30 @@ fn gate_once(
         run.db().insert_gate(&GateInsert {
             run_id: run.id().as_str(),
             source: "driver",
-            kind: "checkpoint",
+            kind: site.kind(),
             cmd: gate,
             red: hit.red,
             minutes: 0.0,
             at: &at,
             worker_id: None,
             cached: true,
-            checkpoint: Some(n),
+            checkpoint: site.checkpoint(),
             attempt: Some(attempt),
             failure_class: failure.0.as_deref(),
             failure_sig: failure.1.as_deref(),
         })?;
         run.emit(EventKind::GateCached {
-            n,
+            n: site.event_n(),
             attempt,
             cmd: gate.to_string(),
             red: hit.red,
             log: hit.log.clone(),
+            site: site.event_site(),
         })?;
         say(
             out,
             &format!(
-                "checkpoint {n}: gate attempt {attempt} cached — {} (tree unchanged since {})",
+                "{label}: gate attempt {attempt} cached — {} (tree unchanged since {})",
                 if hit.red { "red" } else { "green" },
                 hit.log
             ),
@@ -793,14 +851,15 @@ fn gate_once(
         .flatten()
         .and_then(|p| p.gate_memory_max);
     let limit = memcap::resolve_limit(configured.as_deref());
-    let unit = format!("factory-gate-{}-{n}-{attempt}", run.id());
+    let unit = format!("factory-gate-{}-{slug}-{attempt}", run.id());
 
-    let rel = format!("{GATES_DIR}/{n}-{attempt}.log");
+    let rel = format!("{GATES_DIR}/{slug}-{attempt}.log");
     run.emit(EventKind::GateStarted {
-        n,
+        n: site.event_n(),
         attempt,
         cmd: gate.to_string(),
         log: rel.clone(),
+        site: site.event_site(),
     })?;
     let log = run.dir().join(&rel);
     if let Some(parent) = log.parent() {
@@ -810,10 +869,7 @@ fn gate_once(
     let err = file
         .try_clone()
         .map_err(io(format!("clone {}", log.display())))?;
-    say(
-        out,
-        &format!("checkpoint {n}: gate attempt {attempt} — `{gate}`"),
-    )?;
+    say(out, &format!("{label}: gate attempt {attempt} — `{gate}`"))?;
     let started = Instant::now();
     let (mut cmd, scope) = memcap::shell_command(gate, limit.as_deref(), Some(&unit));
     cmd.current_dir(lane)
@@ -827,11 +883,11 @@ fn gate_once(
     crate::signals::install();
     #[cfg(unix)]
     let watched = crate::signals::Guard::claim().map_err(|e| crate::Error::Tool {
-        cmd: format!("gate at checkpoint {n}"),
+        cmd: format!("gate at {label}"),
         detail: e.to_string(),
     })?;
     let mut child = cmd.spawn().map_err(|e| crate::Error::Tool {
-        cmd: format!("gate at checkpoint {n}"),
+        cmd: format!("gate at {label}"),
         detail: format!("could not start the gate: {e}"),
     })?;
     let pid = child.id();
@@ -842,7 +898,8 @@ fn gate_once(
         pid_start: crate::run::start_time(pid),
         pgid: Some(pid),
         scope: scope.clone(),
-        checkpoint: n,
+        checkpoint: site.event_n(),
+        site: site.event_site(),
     })) {
         let _ = child.kill();
         let _ = child.wait();
@@ -851,7 +908,7 @@ fn gate_once(
     let status = child.wait().map_err(|e| {
         let _ = run.set_active_gate(None);
         crate::Error::Tool {
-            cmd: format!("gate at checkpoint {n}"),
+            cmd: format!("gate at {label}"),
             detail: format!("could not wait on the gate: {e}"),
         }
     })?;
@@ -879,14 +936,14 @@ fn gate_once(
     run.db().insert_gate(&GateInsert {
         run_id: run.id().as_str(),
         source: "driver",
-        kind: "checkpoint",
+        kind: site.kind(),
         cmd: gate,
         red,
         minutes,
         at: &at,
         worker_id: None,
         cached: false,
-        checkpoint: Some(n),
+        checkpoint: site.checkpoint(),
         attempt: Some(attempt),
         failure_class: failure.0.as_deref(),
         failure_sig: failure.1.as_deref(),
@@ -901,17 +958,18 @@ fn gate_once(
         },
     )?;
     run.emit(EventKind::GateRun {
-        n,
+        n: site.event_n(),
         attempt,
         cmd: gate.to_string(),
         red,
         minutes,
         log: rel.clone(),
+        site: site.event_site(),
     })?;
     say(
         out,
         &format!(
-            "checkpoint {n}: gate attempt {attempt} {} in {:.2} min ({rel})",
+            "{label}: gate attempt {attempt} {} in {:.2} min ({rel})",
             if red { "red" } else { "green" },
             minutes
         ),
@@ -981,12 +1039,13 @@ pub fn reap_active_gate(run: &mut Run, out: &mut dyn Write) -> Result<bool> {
                 }
             }
             reaped = true;
+            let where_ = match g.site.as_deref() {
+                Some(site) => site.to_string(),
+                None => format!("checkpoint {}", g.checkpoint),
+            };
             say(
                 out,
-                &format!(
-                    "reaped leftover gate pid {} (checkpoint {})",
-                    g.pid, g.checkpoint
-                ),
+                &format!("reaped leftover gate pid {} ({where_})", g.pid),
             )?;
         }
     }
@@ -2452,6 +2511,7 @@ mod tests {
             cmd: String::new(),
             red: true,
             log: "gates/1-1.log".into(),
+            site: None,
         })
         .unwrap();
         assert_eq!(
@@ -2469,6 +2529,7 @@ mod tests {
             cmd: "./gate.sh --final".into(),
             red: true,
             log: "gates/1-2.log".into(),
+            site: None,
         })
         .unwrap();
         run.emit(EventKind::GateCached {
@@ -2477,6 +2538,7 @@ mod tests {
             cmd: "./gate.sh".into(),
             red: false,
             log: "gates/1-3.log".into(),
+            site: None,
         })
         .unwrap();
         run.emit(EventKind::GateCached {
@@ -2485,6 +2547,7 @@ mod tests {
             cmd: "./gate.sh --final".into(),
             red: true,
             log: "gates/1-4.log".into(),
+            site: None,
         })
         .unwrap();
         assert_eq!(

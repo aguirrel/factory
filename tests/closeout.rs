@@ -549,7 +549,7 @@ fn a_finished_board_polishes_ships_pushes_and_opens_the_draft_pr() {
             rr.gate_red,
             rr.ci_cycles
         ),
-        (Some(3), Some(2), Some(2), Some(0), Some(0))
+        (Some(3), Some(2), Some(3), Some(0), Some(0))
     );
     let rep = report_json(&fx, &dir);
     let row_numbers = [
@@ -664,6 +664,8 @@ fn a_finished_board_polishes_ships_pushes_and_opens_the_draft_pr() {
         [
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "shipped",
             "pr_opened",
             "ci_green",
@@ -1046,10 +1048,12 @@ fn a_slice_not_done_at_ship_blocks_the_closeout_in_phase_polish() {
     assert!(log.contains("**Recommended:** 1"), "{log}");
 
     assert_eq!(
-        kinds_from(&dir, "polish_spawned")[..4],
+        kinds_from(&dir, "polish_spawned")[..6],
         [
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "closeout_blocked",
             "run_waiting"
         ]
@@ -1186,6 +1190,8 @@ fn a_red_check_gets_one_fix_round_then_green() {
         [
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "shipped",
             "pr_opened",
             "ci_red",
@@ -3027,4 +3033,138 @@ fn polish_worker_that_ends_its_turn_as_orphan_settles_dead_and_respawns() {
         "{files:?}"
     );
     assert!(!fx.path().join("src/orphan-marker.txt").exists());
+}
+
+#[test]
+fn closeout_gate_red_parks_before_ship_and_answer_reruns_and_ships() {
+    let fx = Fixture::new("closeout-gate-red");
+    fx.chain();
+    fx.script_gate(&["green", "green", "red"]);
+    fx.write_plan(&plan_with(&[step("polish")]));
+    let dir = start(&fx);
+    let blocked = wait_block(&fx, &dir, 90);
+    wait_phase(&fx, &dir, "waiting-owner", 30);
+
+    assert_eq!(blocked["phase"], "pr");
+    assert_eq!(blocked["question"], "Closeout gate red on the polish tip");
+    let entry = block_entry(&fx, "BLOCK-1", "pr");
+    assert_eq!(entry["title"], "Closeout gate red on the polish tip");
+    let body = block_body(&fx, "BLOCK-1");
+    assert!(body.contains("./gate.sh"), "{body}");
+    assert!(body.contains("gates/closeout-1.log"), "{body}");
+    assert!(body.contains("**Happened:**"), "{body}");
+    assert!(body.contains("**Options:**"), "{body}");
+    assert!(body.contains("**Recommended:**"), "{body}");
+    assert!(of_kind(&dir, "shipped").is_empty(), "{:?}", kinds(&dir));
+    assert!(gh_calls(&fx, "pr create").is_empty(), "{:?}", fx.gh_log());
+    assert!(origin_head(&fx, "feat/fixture").is_none());
+
+    let closeout_rows: Vec<_> = db(&fx)
+        .gates(&run_id(&dir))
+        .unwrap()
+        .into_iter()
+        .filter(|g| g.kind == "closeout")
+        .collect();
+    assert_eq!(closeout_rows.len(), 1, "{closeout_rows:?}");
+    assert_eq!(closeout_rows[0].source, "driver");
+    assert_eq!(closeout_rows[0].checkpoint, None);
+    assert_eq!(closeout_rows[0].attempt, Some(1));
+    assert_eq!(closeout_rows[0].cmd, "./gate.sh");
+    assert!(closeout_rows[0].red);
+    assert!(!closeout_rows[0].cached);
+    let closeout_events: Vec<_> = of_kind(&dir, "gate_run")
+        .into_iter()
+        .filter(|e| e["site"] == "closeout")
+        .collect();
+    assert_eq!(closeout_events.len(), 1, "{closeout_events:?}");
+    assert_eq!(closeout_events[0]["log"], "gates/closeout-1.log");
+    assert_eq!(closeout_events[0]["red"], true);
+
+    // scenario/gate is now empty (green); answering without a code change still re-runs (trust_red = false).
+    answer(&fx, "BLOCK-1", "rerun the gate");
+    wait_phase(&fx, &dir, "finished", 90);
+
+    let closeout_rows: Vec<_> = db(&fx)
+        .gates(&run_id(&dir))
+        .unwrap()
+        .into_iter()
+        .filter(|g| g.kind == "closeout")
+        .collect();
+    assert_eq!(closeout_rows.len(), 2, "{closeout_rows:?}");
+    assert_eq!(closeout_rows[1].checkpoint, None);
+    assert_eq!(closeout_rows[1].attempt, Some(2));
+    assert!(!closeout_rows[1].red);
+    assert!(!closeout_rows[1].cached);
+    assert_eq!(of_kind(&dir, "shipped").len(), 1);
+    assert_eq!(gh_calls(&fx, "pr create").len(), 1, "{:?}", fx.gh_log());
+    assert!(origin_head(&fx, "feat/fixture").is_some());
+}
+
+#[test]
+fn closeout_gate_unchanged_polish_tip_uses_cache_and_writes_closeout_row() {
+    let fx = Fixture::new("closeout-gate-cached");
+    fx.chain();
+    fx.write_plan(&plan_with(&[json!({"outcome": "polish", "touch": []})]));
+    let dir = start(&fx);
+    wait_phase(&fx, &dir, "finished", 90);
+
+    assert_eq!(fx.gate_log().len(), 2, "{:?}", fx.gate_log());
+    let closeout_rows: Vec<_> = db(&fx)
+        .gates(&run_id(&dir))
+        .unwrap()
+        .into_iter()
+        .filter(|g| g.kind == "closeout")
+        .collect();
+    assert_eq!(closeout_rows.len(), 1, "{closeout_rows:?}");
+    assert_eq!(closeout_rows[0].source, "driver");
+    assert_eq!(closeout_rows[0].checkpoint, None);
+    assert_eq!(closeout_rows[0].attempt, Some(1));
+    assert!(!closeout_rows[0].red);
+    assert!(closeout_rows[0].cached);
+
+    let cached_events: Vec<_> = of_kind(&dir, "gate_cached")
+        .into_iter()
+        .filter(|e| e["site"] == "closeout")
+        .collect();
+    assert_eq!(cached_events.len(), 1, "{cached_events:?}");
+    assert_eq!(cached_events[0]["red"], false);
+    assert_eq!(report_json(&fx, &dir)["gate_runs"], 3);
+}
+
+#[test]
+fn closeout_gate_final_red_blocks_naming_final_command() {
+    const FINAL_CMD: &str = "./gate.sh --final";
+    let fx = Fixture::new("closeout-gate-final-red");
+    fx.chain();
+    fx.docs(&["gate", "set", "--final", FINAL_CMD]);
+    fx.git(&["add", "docs/project.toml"]);
+    fx.git(&["commit", "-q", "-m", "chore: declare final gate"]);
+    fx.script_gate(&["green", "green", "green", "green", "red"]);
+    fx.write_plan(&plan_with(&[step("polish")]));
+    let dir = start(&fx);
+    let blocked = wait_block(&fx, &dir, 90);
+    wait_phase(&fx, &dir, "waiting-owner", 30);
+
+    assert_eq!(blocked["phase"], "pr");
+    assert_eq!(blocked["question"], "Closeout gate red on the polish tip");
+    let body = block_body(&fx, "BLOCK-1");
+    assert!(body.contains(FINAL_CMD), "{body}");
+    assert!(body.contains("gates/closeout-2.log"), "{body}");
+    assert!(of_kind(&dir, "shipped").is_empty(), "{:?}", kinds(&dir));
+    assert!(gh_calls(&fx, "pr create").is_empty(), "{:?}", fx.gh_log());
+    assert!(origin_head(&fx, "feat/fixture").is_none());
+
+    let closeout_rows: Vec<_> = db(&fx)
+        .gates(&run_id(&dir))
+        .unwrap()
+        .into_iter()
+        .filter(|g| g.kind == "closeout")
+        .collect();
+    assert_eq!(closeout_rows.len(), 2, "{closeout_rows:?}");
+    assert_eq!(closeout_rows[0].cmd, "./gate.sh");
+    assert!(!closeout_rows[0].red);
+    assert_eq!(closeout_rows[0].checkpoint, None);
+    assert_eq!(closeout_rows[1].cmd, FINAL_CMD);
+    assert!(closeout_rows[1].red);
+    assert_eq!(closeout_rows[1].checkpoint, None);
 }

@@ -93,18 +93,38 @@ pub fn label(kind: &EventKind) -> String {
             n,
             attempt,
             red: true,
+            site,
             ..
-        } => format!("gate {n} red{}", again(*attempt)),
+        } => format!(
+            "{} red{}",
+            gate_subject(site.as_deref(), *n),
+            again(*attempt)
+        ),
         K::GateRun {
             n,
             attempt,
             red: false,
             minutes,
+            site,
             ..
-        } => format!("gate {n} green in {minutes:.1} min{}", again(*attempt)),
-        K::GateStarted { n, attempt, .. } => format!("gate {n} running{}", again(*attempt)),
-        K::GateCached { n, red, .. } => {
-            format!("gate {n} {}, cached", if *red { "red" } else { "green" })
+        } => format!(
+            "{} green in {minutes:.1} min{}",
+            gate_subject(site.as_deref(), *n),
+            again(*attempt)
+        ),
+        K::GateStarted {
+            n, attempt, site, ..
+        } => format!(
+            "{} running{}",
+            gate_subject(site.as_deref(), *n),
+            again(*attempt)
+        ),
+        K::GateCached { n, red, site, .. } => {
+            format!(
+                "{} {}, cached",
+                gate_subject(site.as_deref(), *n),
+                if *red { "red" } else { "green" }
+            )
         }
         K::FixSpawned { n, attempt, .. } => format!("gate {n} fix started{}", again(*attempt)),
         K::FixCommitted { n, sha, files, .. } => format!(
@@ -183,6 +203,13 @@ pub fn label(kind: &EventKind) -> String {
     cut(&one_line(&redact::tokens(&s)), MAX)
 }
 
+fn gate_subject(site: Option<&str>, n: u32) -> String {
+    match site {
+        Some(site) => format!("{site} gate"),
+        None => format!("gate {n}"),
+    }
+}
+
 fn again(attempt: u32) -> String {
     if attempt > 1 {
         format!(", attempt {attempt}")
@@ -208,5 +235,43 @@ fn took(seconds: u64) -> String {
         format!("{seconds} s")
     } else {
         format!("{:.1} min", seconds as f64 / 60.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closeout_gate_events_label_as_closeout_instead_of_gate_zero() {
+        let started = EventKind::GateStarted {
+            n: 0,
+            attempt: 1,
+            cmd: "./gate.sh".into(),
+            log: "gates/closeout-1.log".into(),
+            site: Some("closeout".into()),
+        };
+        assert_eq!(label(&started), "closeout gate running");
+
+        let red = EventKind::GateRun {
+            n: 0,
+            attempt: 2,
+            cmd: "./gate.sh".into(),
+            red: true,
+            minutes: 0.2,
+            log: "gates/closeout-2.log".into(),
+            site: Some("closeout".into()),
+        };
+        assert_eq!(label(&red), "closeout gate red, attempt 2");
+
+        let cached = EventKind::GateCached {
+            n: 0,
+            attempt: 1,
+            cmd: "./gate.sh".into(),
+            red: false,
+            log: "gates/2-1.log".into(),
+            site: Some("closeout".into()),
+        };
+        assert_eq!(label(&cached), "closeout gate green, cached");
     }
 }

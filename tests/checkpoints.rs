@@ -533,30 +533,34 @@ fn the_driver_runs_the_gate_at_each_checkpoint_and_commits_the_cp_entries() {
     );
 
     let rows = gates(&fx, &dir);
-    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows.len(), 3, "{rows:?}");
     assert_eq!(gate_shape(&rows, 1), [(false, false, 1)]);
     assert_eq!(gate_shape(&rows, 2), [(false, false, 1)]);
     let log = fx.gate_log();
-    assert_eq!(log.len(), 2, "gate.log");
+    assert_eq!(log.len(), 3, "gate.log");
     assert!(log.iter().all(|g| g.kind == "gate" && g.exit == 0));
     let lanes = lane_paths(&fx);
-    for (g, tip) in log
-        .iter()
-        .zip(["feat(001): slice-02 B", "feat(001): slice-03 C"])
-    {
+    for (g, tip) in log.iter().zip([
+        "feat(001): slice-02 B",
+        "feat(001): slice-03 C",
+        "fix(001): polish review fixes",
+    ]) {
         assert!(lanes.contains(&g.pwd), "{g:?} not in {lanes:?}");
         assert_eq!(g.head, sha_of(&fx, tip), "{g:?}");
     }
     assert!(dir.join("gates/1-1.log").is_file());
     assert!(dir.join("gates/2-1.log").is_file());
+    assert!(dir.join("gates/closeout-1.log").is_file());
     let runs = of_kind(&dir, "gate_run");
-    assert_eq!(runs.len(), 2);
+    assert_eq!(runs.len(), 3);
     assert_eq!(runs[0]["n"], 1);
     assert_eq!(runs[0]["attempt"], 1);
     assert_eq!(runs[0]["red"], false);
     assert!(runs[0]["minutes"].as_f64().unwrap() > 0.0, "{}", runs[0]);
     assert_eq!(runs[0]["log"], "gates/1-1.log");
     assert_eq!(runs[1]["log"], "gates/2-1.log");
+    assert_eq!(runs[2]["log"], "gates/closeout-1.log");
+    assert_eq!(runs[2]["site"], "closeout");
 
     let calls = fx.calls();
     let (name, pack) = pack_of(&calls[2]);
@@ -641,6 +645,8 @@ fn the_driver_runs_the_gate_at_each_checkpoint_and_commits_the_cp_entries() {
             "collect_done",
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "shipped",
             "pr_opened",
             "ci_green",
@@ -854,9 +860,9 @@ fn an_unchanged_code_tree_reuses_the_cached_gate_result() {
     let dir = start(&fx);
     wait_phase(&fx, &dir, "finished", 60);
 
-    assert_eq!(fx.gate_log().len(), 1, "gate.sh ran more than once");
+    assert_eq!(fx.gate_log().len(), 2, "gate.sh ran more than twice");
     let rows = gates(&fx, &dir);
-    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows.len(), 3, "{rows:?}");
     assert_eq!(gate_shape(&rows, 1), [(false, false, 1)]);
     assert_eq!(gate_shape(&rows, 2), [(false, true, 1)]);
     let cached = of_kind(&dir, "gate_cached");
@@ -865,10 +871,10 @@ fn an_unchanged_code_tree_reuses_the_cached_gate_result() {
     assert_eq!(cached[0]["attempt"], 1);
     assert_eq!(cached[0]["red"], false);
     assert_eq!(cached[0]["log"], "gates/1-1.log");
-    assert_eq!(count(&kinds(&dir), "gate_run"), 1);
+    assert_eq!(count(&kinds(&dir), "gate_run"), 2);
     let cache: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("gate-cache.json")).unwrap()).unwrap();
-    assert_eq!(cache.as_object().map(|m| m.len()), Some(1), "{cache}");
+    assert_eq!(cache.as_object().map(|m| m.len()), Some(2), "{cache}");
     let text = driver_log(&dir);
     assert!(
         text.contains(
@@ -928,9 +934,9 @@ fn red_red_green_runs_two_fix_workers_and_three_gates_before_the_cp() {
             "polish"
         ]
     );
-    // None cached: each fix changed the tree, and slice 03 touched code.
+    // None cached: each fix changed the tree, slice 03 touched code, and polish touched src/lib.txt.
     let rows = gates(&fx, &dir);
-    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert_eq!(rows.len(), 5, "{rows:?}");
     assert_eq!(
         gate_shape(&rows, 1),
         [(true, false, 1), (true, false, 2), (false, false, 3)]
@@ -939,7 +945,7 @@ fn red_red_green_runs_two_fix_workers_and_three_gates_before_the_cp() {
     let log = fx.gate_log();
     assert_eq!(
         log.iter().map(|g| g.exit).collect::<Vec<_>>(),
-        [1, 1, 0, 0],
+        [1, 1, 0, 0, 0],
         "gate.log"
     );
     let first = fs::read_to_string(dir.join("gates/1-1.log")).unwrap();
@@ -1071,6 +1077,8 @@ fn red_red_green_runs_two_fix_workers_and_three_gates_before_the_cp() {
             "collect_done",
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "shipped",
             "pr_opened",
             "ci_green",
@@ -1252,7 +1260,7 @@ fn three_reds_block_the_run_and_the_answer_reruns_the_gate() {
     assert_eq!(gate_shape(&rows, 2), [(false, false, 1)]);
     assert_eq!(
         fx.gate_log().iter().map(|g| g.exit).collect::<Vec<_>>(),
-        [1, 1, 1, 0, 0]
+        [1, 1, 1, 0, 0, 0]
     );
     let fourth = of_kind(&dir, "gate_run")
         .into_iter()
@@ -1280,6 +1288,8 @@ fn three_reds_block_the_run_and_the_answer_reruns_the_gate() {
             "collect_done",
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "shipped",
             "pr_opened",
             "ci_green",
@@ -1465,13 +1475,15 @@ fn a_run_killed_during_the_checkpoint_worker_resumes_at_the_checkpoint() {
             "collect_done",
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "shipped",
             "pr_opened",
             "ci_green",
             "run_finished",
         ]
     );
-    assert_eq!(fx.gate_log().len(), 1, "the gate ran again");
+    assert_eq!(fx.gate_log().len(), 2, "the gate ran again");
     let rows = gates(&fx, &dir);
     assert_eq!(gate_shape(&rows, 1), [(false, false, 1), (false, true, 2)]);
     assert_eq!(gate_shape(&rows, 2), [(false, true, 1)]);
@@ -1612,6 +1624,8 @@ fn two_dead_checkpoint_workers_block_the_run_and_the_answer_spawns_a_third() {
             "collect_done",
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "shipped",
             "pr_opened",
             "ci_green",
@@ -1622,7 +1636,7 @@ fn two_dead_checkpoint_workers_block_the_run_and_the_answer_spawns_a_third() {
     assert_eq!(spawned.len(), 4);
     assert_eq!(spawned[2]["n"], 1);
     assert_eq!(spawned[2]["attempt"], 1, "deaths before the answer count");
-    assert_eq!(fx.gate_log().len(), 2);
+    assert_eq!(fx.gate_log().len(), 3);
     let rows = gates(&fx, &dir);
     assert_eq!(gate_shape(&rows, 1), [(false, false, 1), (false, true, 2)]);
     assert_eq!(
@@ -2406,9 +2420,9 @@ fn a_dirty_main_tree_does_not_pin_the_cache() {
     let rows = gates(&fx, &dir);
     assert_eq!(gate_shape(&rows, 1), [(false, false, 1), (false, true, 2)]);
     assert_eq!(gate_shape(&rows, 2), [(false, true, 1)]);
-    assert_eq!(fx.gate_log().len(), 1);
+    assert_eq!(fx.gate_log().len(), 2);
     let cache = factory::gatecache::GateCache::load(&dir).unwrap();
-    assert_eq!(cache.len(), 1, "{cache:?}");
+    assert_eq!(cache.len(), 2, "{cache:?}");
 }
 
 // ── the checkpoint runs in the lowest free lane ─────────────────────────────
@@ -2913,10 +2927,14 @@ fn a_final_command_runs_only_when_every_slice_is_done() {
             [("./gate.sh", false, false, 1), (FINAL_CMD, false, false, 2),]
         );
         let runs = of_kind(&dir, "gate_run");
-        assert_eq!(runs.len(), 3, "{runs:?}");
+        assert_eq!(runs.len(), 5, "{runs:?}");
         assert_eq!(runs[0]["cmd"], "./gate.sh");
         assert_eq!(runs[1]["cmd"], "./gate.sh");
         assert_eq!(runs[2]["cmd"], FINAL_CMD);
+        assert_eq!(runs[3]["cmd"], "./gate.sh");
+        assert_eq!(runs[3]["site"], "closeout");
+        assert_eq!(runs[4]["cmd"], FINAL_CMD);
+        assert_eq!(runs[4]["site"], "closeout");
         let calls = fx.calls();
         let cp2_call = calls
             .iter()
