@@ -138,6 +138,7 @@ pub struct QaRow {
     pub key: String,
     pub human: bool,
     pub proof: Option<String>,
+    pub widths: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1157,21 +1158,73 @@ pub fn qa_rows(prd: &str, named: Option<&[String]>) -> (String, Vec<QaRow>) {
         let proof = proof_col
             .and_then(|col| row_cells.get(col))
             .map(|c| (*c).to_string());
-        out.push(format!(
-            "{line} key: `{key}`{}",
-            if human {
-                " (Human? = yes: evidence owed, a person also judges it)"
-            } else {
-                ""
-            }
-        ));
-        rows.push(QaRow { key, human, proof });
+        let widths = px_widths(line);
+        let mut marker = format!("{line} key: `{key}`");
+        if human {
+            marker.push_str(" (Human? = yes: evidence owed, a person also judges it)");
+        }
+        if !widths.is_empty() {
+            let list = widths
+                .iter()
+                .map(|w| format!("{w}px"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            marker.push_str(&format!(
+                " widths: {list} (name each capture with its width)"
+            ));
+        }
+        out.push(marker);
+        rows.push(QaRow {
+            key,
+            human,
+            proof,
+            widths,
+        });
     }
     if rows.is_empty() {
         out.push(String::new());
         out.push("(no covered slice's Prove section names a row: 0 rows handed)".to_string());
     }
     (out.join("\n"), rows)
+}
+
+fn px_widths(line: &str) -> Vec<u32> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        let end = i;
+        let prev_ok = line[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_ascii_digit() && !c.is_alphabetic());
+        if !prev_ok {
+            continue;
+        }
+        let after = &line[end..];
+        let after_space = after.strip_prefix(' ').unwrap_or(after);
+        let Some(after_px) = after_space.strip_prefix("px") else {
+            continue;
+        };
+        if after_px.chars().next().is_some_and(|c| c.is_alphabetic()) {
+            continue;
+        }
+        if let Ok(n) = line[start..end].parse::<u32>()
+            && (240..=3840).contains(&n)
+            && !out.contains(&n)
+        {
+            out.push(n);
+        }
+    }
+    out
 }
 
 /// A `Human?` cell reads yes when its first word is `yes`, as in `yes`, `**yes**: routing is judgment` or
@@ -1577,6 +1630,41 @@ mod tests {
             assert_eq!(rows.len(), 1, "{header}");
             assert_eq!(rows[0].proof, None, "{header}");
         }
+    }
+
+    #[test]
+    fn qa_rows_reads_px_widths_only() {
+        let key_a = format!("{}-{}", "FR", 1);
+        let key_b = format!("{}-{}", "FR", 2);
+        let key_c = format!("{}-{}", "FR", 3);
+        let key_d = format!("{}-{}", "FR", 4);
+        let table = format!(
+            "| FR | Proof on the real surface | Evidence | Human? |\n\
+             |---|---|---|---|\n\
+             | {key_a} | check at 1280px and 375 px | screenshots | no |\n\
+             | {key_b} | waits 375 ms, checks 1280, 16px, 4000px, a375px, 375pxs, 375  px | log | no |\n\
+             | {key_c} | mobile at 375px | shot at 375 px | no |\n\
+             | {key_d} | bounds 239px 240px 3840px 3841px | shots | no |\n"
+        );
+        let (text, rows) = qa_rows(&table, None);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].widths, [1280, 375]);
+        assert!(rows[1].widths.is_empty(), "{:?}", rows[1].widths);
+        assert_eq!(rows[2].widths, [375]);
+        assert_eq!(rows[3].widths, [240, 3840]);
+
+        let lines = body_rows(&text);
+        assert!(
+            lines[0].contains("widths: 1280px, 375px (name each capture with its width)"),
+            "{}",
+            lines[0]
+        );
+        assert!(!lines[1].contains("widths:"), "{}", lines[1]);
+        assert!(
+            lines[2].contains("widths: 375px (name each capture with its width)"),
+            "{}",
+            lines[2]
+        );
     }
 
     #[test]
