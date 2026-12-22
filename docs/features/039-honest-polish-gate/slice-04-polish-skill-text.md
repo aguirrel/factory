@@ -7,6 +7,7 @@
 - Deliberate red (`polish_skill_runs_the_gate_with_run_full`): failed with `polish/SKILL.md: "factory docs gate --run --full" occurs 0 times, want exactly once` before the §5 edit; green after.
 - Deliberate red (`polish_skill_waits_for_every_reviewer_and_notes_headless_turn`): failed with `polish §1: "ending your turn ends the session" occurs 0 times, want exactly once` before the §1 edit; green after.
 - Deliberate red (`polish_contract_treats_missing_status_or_retro_as_dead`): failed with `assets/contract-polish.md: "counts as a dead worker" occurs 0 times, want exactly once` before the contract edit; green after.
+- Checkpoint 1 evidence (FR-4): `cp-1/FR-4/gate-transcript.txt`
 
 **Slice**: The polish skill tells the worker to run `factory docs gate --run --full` and read its exit code, to wait for every reviewer before triage, and that ending a headless turn ends the session. The polish contract says a return without `STATUS:`, or `done` without `retro.md`, counts as a dead worker, and `RETRO: not written` is valid only with `blocked`.
 

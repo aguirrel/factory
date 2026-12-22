@@ -13,6 +13,7 @@
 - `a_polish_worker_that_wrote_neither_gets_both_flagged`: failed `polish_spawned.len()` (`1 != 2`) with `unfinished` returning `None`.
 - `polish_and_ci_fix_respawns_keep_their_lane_edits`: spawn 2 saw `dropped-polish.txt` (`exit 65`) and parked instead of finishing with `fresh` reverted to `attempt == 1`.
 Deviations: updated unlisted `tests/closeout.rs::polish_and_ci_fix_respawns_keep_their_lane_edits` to assert dead-polish lane reset (AD-2, `decide`); cleared stale `pr-body.md` on `fresh` polish spawn. Prove row FR-2 left for the checkpoint.
+- Checkpoint 1 evidence (FR-2): `cp-1/FR-2/gate-transcript.txt`
 
 **Slice**: A polish worker that returns a result with no `STATUS:` line, or `STATUS: done` with no `retro.md` in the lane, is settled dead and never lands: not in the live loop, not through `settle_orphan` after a driver restart, and not through the next worker's commit, because the respawn gets a reset lane. The existing respawn-once and block-after-two path does the rest. The polish landing stops writing a template retro; a missing PR body alone keeps its flagged stand-in. The contract text is slice 04; the closeout gate is slice 03.
 

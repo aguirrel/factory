@@ -12,6 +12,7 @@
   - `gate_run_numeric_positional_hints_no_feature_number`: failed at `tests/docs_lifecycle.rs:374` (missing `"takes no feature number"`) with the digit check stubbed off.
 - Inner loop: 3 runs, 2 red, 10 min — caught host `/usr/bin/codex` and enclosing worker `git` shim leaking into fixture `PATH` (`tests/preflight.rs:696`, `tests/worker.rs:340,490`, resolved per `BLOCK-1`); final run green (`cargo fmt`, `cargo clippy --all-targets -- -D warnings`, all unit & integration tests pass, 183s).
 - Deliberate deviations: minimal `tests/harness/mod.rs` PATH isolation fix included in slice 01 per `BLOCK-1` resolution.
+- Checkpoint 1 evidence (FR-1): `cp-1/FR-1/gate-transcript.txt`
 
 **Slice**: `factory docs gate --run` executes the gate (`--run --full`: `gate`, then `final`) and exits with the command's status, while every printing form stays byte-for-byte as it is. A numeric positional gets a "takes no feature number" hint. The stream classifier counts `factory docs gate … --run` as a gate run. The skill text that tells polish to use it is slice 04.
 
