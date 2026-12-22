@@ -3,7 +3,16 @@
 **Source**: [`prd.md`](prd.md) → §4 FR-2. **Depends on**: — (independent of 01 and 04; slice 03 depends on this one because both rewrite the polish loop in `src/closeout.rs` and add tests to `tests/closeout.rs`)
 **Created**: 2026-12-22
 
-**Progress**: _(written as it lands — what was built, the gate numbers, what a review caught)_
+**Progress**: Built `status: false` on polish steps in `tests/stubs/claude`; added `unfinished` and `DeadWorker` cause handling in `src/closeout.rs` for both the polish loop and `settle_orphan`, reset the polish lane (and cleared stale `pr-body.md`) when the prior polish worker settled dead, dropped the template-retro half of `stand_ins` (leaving `ship`'s stand-in untouched), and extended the `POLISH_DIED` block body; added `unfinished_flags_missing_status_or_done_without_retro` and 4 `polish_worker_that_ends_its_turn_*` tests, rewrote the 2 authorized stand-in tests, and updated `polish_and_ci_fix_respawns_keep_their_lane_edits` (AD-2). Inner loop: 3 runs, 1 slice-caused red (`clippy::filter_next`), 7 min (`cargo fmt`, `cargo clippy --all-targets -- -D warnings`, 563/563 lib tests, 53/53 `tests/closeout.rs` tests, and all other suites green; `tests/preflight.rs` and `tests/worker.rs` hit the untouched host-`codex`/worker-`git`-shim failures assigned to slice 01 in `BLOCK-1`). Deliberate reds (restored and green after):
+- `unfinished_flags_missing_status_or_done_without_retro`: panicked on `unfinished(&no_status, ..).is_some()` with `unfinished` returning `None`.
+- `polish_worker_that_ends_its_turn_without_status_respawns_on_reset_lane`: failed `polish_spawned.len()` (`1 != 2`) with `unfinished` returning `None`.
+- `polish_worker_that_ends_its_turn_twice_blocks_and_never_ships`: panicked on `body.contains("return block")` with the `POLISH_DIED` body reverted.
+- `polish_worker_that_ends_its_turn_without_retro_respawns_without_stand_in`: failed `polish_spawned.len()` (`1 != 2`) with `unfinished` returning `None`.
+- `polish_worker_that_ends_its_turn_as_orphan_settles_dead_and_respawns`: failed `polish_spawned.len()` (`1 != 2`) with `unfinished` returning `None`.
+- `a_retro_the_polish_worker_left_out_is_a_flagged_stand_in`: failed `polish_spawned.len()` (`1 != 2`) with `unfinished` returning `None`.
+- `a_polish_worker_that_wrote_neither_gets_both_flagged`: failed `polish_spawned.len()` (`1 != 2`) with `unfinished` returning `None`.
+- `polish_and_ci_fix_respawns_keep_their_lane_edits`: spawn 2 saw `dropped-polish.txt` (`exit 65`) and parked instead of finishing with `fresh` reverted to `attempt == 1`.
+Deviations: updated unlisted `tests/closeout.rs::polish_and_ci_fix_respawns_keep_their_lane_edits` to assert dead-polish lane reset (AD-2, `decide`); cleared stale `pr-body.md` on `fresh` polish spawn. Prove row FR-2 left for the checkpoint.
 
 **Slice**: A polish worker that returns a result with no `STATUS:` line, or `STATUS: done` with no `retro.md` in the lane, is settled dead and never lands: not in the live loop, not through `settle_orphan` after a driver restart, and not through the next worker's commit, because the respawn gets a reset lane. The existing respawn-once and block-after-two path does the rest. The polish landing stops writing a template retro; a missing PR body alone keeps its flagged stand-in. The contract text is slice 04; the closeout gate is slice 03.
 

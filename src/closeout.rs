@@ -25,8 +25,8 @@ use crate::review::Progress;
 use crate::run::{Phase, Run, WorkerOutcome, WorkerRef};
 use crate::scheduler::{self, DEATH_CAP, say, short};
 use crate::settled;
-use crate::stream::{Findings, Summary};
-use crate::worker::{self, Exit, Job, Worker};
+use crate::stream::{Findings, StatusHint, Summary};
+use crate::worker::{self, Job, Worker};
 use crate::{Result, clock, collect, lanes, metrics, paths, retro};
 
 /// The phases a closeout block names in its heading.
@@ -204,7 +204,7 @@ fn polish(
                 })
                 .collect();
             let body = format!(
-                "**Happened:** {} polish workers exited without a result or a block: {}. \
+                "**Happened:** {} polish workers exited without a result or a block, or ended its turn without its return block or `retro.md`: {}. \
                  Every slice is done and the last checkpoint is committed; the driver's once-only respawn is spent. \
                  Streams and stderr are under `{}/`.\n\
                  **Options:**\n\
@@ -219,7 +219,7 @@ fn polish(
                 run,
                 &feature_dir,
                 "polish",
-                "Two polish workers died",
+                POLISH_DIED,
                 &body,
                 out,
             )?));
@@ -227,7 +227,14 @@ fn polish(
         let attempt = run.state().workers.iter().filter(|w| mine(w)).count() as u32 + 1;
         let spawn = run.state().workers.len() as u32 + 1;
         let lane = closeout_lane(board);
-        let (lane_dir, lane_def) = scheduler::prepare_lane(run, lane, attempt == 1, out)?;
+        let fresh = attempt == 1
+            || run
+                .state()
+                .workers
+                .iter()
+                .rfind(|w| mine(w))
+                .is_some_and(WorkerRef::died);
+        let (lane_dir, lane_def) = scheduler::prepare_lane(run, lane, fresh, out)?;
         let collected = collected(
             run,
             &lane_dir,
@@ -243,6 +250,9 @@ fn polish(
         }
         let packs = scheduler::packs_dir(run.dir());
         let _ = fs::remove_file(run.dir().join(FINDINGS_FILE));
+        if fresh {
+            let _ = fs::remove_file(run.dir().join(PR_BODY_FILE));
+        }
         crate::testguard::sync_allow_answers(run, &feature_dir)?;
         let base_ref = commit::resolve_base_ref(&lane_dir, Some(&default_branch))?;
         let (_, modified_tests) = crate::testguard::partition(crate::testguard::check(
@@ -339,22 +349,47 @@ fn polish(
             continue;
         }
         if exit.summary.is_dead() {
-            settle_dead(run, &feature_dir, "polish", &session_id, row_id, &exit, out)?;
+            settle_dead(
+                run,
+                &feature_dir,
+                DeadWorker {
+                    what: "polish",
+                    session_id: &session_id,
+                    row_id,
+                    summary: &exit.summary,
+                    exit_code: exit.code,
+                    cause: "with no result",
+                },
+                out,
+            )?;
             continue;
         }
-        // Only a return block has a `FINDINGS` line to miss.
-        if exit.summary.status_hint.is_some() {
-            let findings = exit
-                .summary
-                .result_text
-                .as_deref()
-                .and_then(Findings::from_result);
-            run.db().set_run_findings(run.id().as_str(), findings)?;
-            if findings.is_none() {
-                run.emit(EventKind::PolishFindingsMissing {
-                    session_id: session_id.clone(),
-                })?;
-            }
+        if let Some(cause) = unfinished(&exit.summary, &lane_dir, board) {
+            settle_dead(
+                run,
+                &feature_dir,
+                DeadWorker {
+                    what: "polish",
+                    session_id: &session_id,
+                    row_id,
+                    summary: &exit.summary,
+                    exit_code: exit.code,
+                    cause,
+                },
+                out,
+            )?;
+            continue;
+        }
+        let findings = exit
+            .summary
+            .result_text
+            .as_deref()
+            .and_then(Findings::from_result);
+        run.db().set_run_findings(run.id().as_str(), findings)?;
+        if findings.is_none() {
+            run.emit(EventKind::PolishFindingsMissing {
+                session_id: session_id.clone(),
+            })?;
         }
         ingest_findings_jsonl(run)?;
         // Land before settling: a driver killed between the two leaves the worker to the resume, not to a second polish.
@@ -678,20 +713,8 @@ fn drop_ref(run: &Run, board: &Status, who: &Closer) -> Result<()> {
     Ok(())
 }
 
-/// The retro stand-in goes in the lane so it lands with the commit; the body in the run dir.
-fn stand_ins(run: &mut Run, board: &Status, lane_dir: &Path, out: &mut dyn Write) -> Result<()> {
+fn stand_ins(run: &mut Run, board: &Status, out: &mut dyn Write) -> Result<()> {
     let feature = run.state().feature.clone();
-    let retro_rel = format!("{}/retro.md", board.dir);
-    let retro = lane_dir.join(&retro_rel);
-    if !retro.exists() {
-        fs::write(&retro, retro_template().replace("{NNN}", &feature))
-            .map_err(io(format!("write {}", retro.display())))?;
-        say(
-            out,
-            &format!("polish: worker left no {retro_rel} — created from the template"),
-        )?;
-        stood_in(run, STAND_IN_RETRO, &retro_rel)?;
-    }
     let body = run.dir().join(PR_BODY_FILE);
     if !body.exists() {
         fs::write(&body, fallback_body(board, &feature))
@@ -717,7 +740,7 @@ struct PolishBefore<'a> {
 
 impl BeforeLand for PolishBefore<'_> {
     fn before_land(&mut self, dir: &Path) -> Result<Vec<String>> {
-        stand_ins(self.run, self.board, dir, self.out)?;
+        stand_ins(self.run, self.board, self.out)?;
         let prd_rel = format!("{}/prd.md", self.board.dir);
         let lane_prd = dir.join(&prd_rel);
         if lane_prd.is_file() {
@@ -2461,7 +2484,19 @@ fn fix_round(
             continue;
         }
         if exit.summary.is_dead() {
-            settle_dead(run, &feature_dir, "CI fix", &session_id, row_id, &exit, out)?;
+            settle_dead(
+                run,
+                &feature_dir,
+                DeadWorker {
+                    what: "CI fix",
+                    session_id: &session_id,
+                    row_id,
+                    summary: &exit.summary,
+                    exit_code: exit.code,
+                    cause: "with no result",
+                },
+                out,
+            )?;
             continue;
         }
         if let Some(b) = open_blocks(&feature_dir)?
@@ -2577,6 +2612,27 @@ pub fn settle_orphan(
         )?;
         return Ok(None);
     };
+    if w.role == "polish" {
+        let repo = run.state().repo.clone();
+        let main = lanes::main_tree(&repo)?;
+        let lane_dir = lanes::dir(&paths::data_dir(), &main, lane);
+        if let Some(cause) = unfinished(&summary, &lane_dir, board) {
+            settle_dead(
+                run,
+                &repo.join(&board.dir),
+                DeadWorker {
+                    what,
+                    session_id: &w.session_id,
+                    row_id: w.row_id,
+                    summary: &summary,
+                    exit_code: None,
+                    cause,
+                },
+                out,
+            )?;
+            return Ok(None);
+        }
+    }
     let events = run.events()?;
     let round = events
         .iter()
@@ -2789,33 +2845,60 @@ fn await_quota(run: &mut Run, out: &mut dyn Write) -> Result<Option<Outcome>> {
     }
 }
 
+struct DeadWorker<'a> {
+    what: &'a str,
+    session_id: &'a str,
+    row_id: i64,
+    summary: &'a Summary,
+    exit_code: Option<i32>,
+    cause: &'a str,
+}
+
+fn unfinished(summary: &Summary, lane_dir: &Path, board: &Status) -> Option<&'static str> {
+    match summary.status_hint {
+        None => Some("without a STATUS: return block"),
+        Some(StatusHint::Done) if !lane_dir.join(&board.dir).join("retro.md").is_file() => {
+            Some("without writing retro.md")
+        }
+        _ => None,
+    }
+}
+
 fn settle_dead(
     run: &mut Run,
     feature_dir: &Path,
-    what: &str,
-    session_id: &str,
-    row_id: i64,
-    exit: &Exit,
+    dead: DeadWorker<'_>,
     out: &mut dyn Write,
 ) -> Result<()> {
-    settle(run, row_id, session_id, &exit.summary, WorkerOutcome::Dead)?;
+    settle(
+        run,
+        dead.row_id,
+        dead.session_id,
+        dead.summary,
+        WorkerOutcome::Dead,
+    )?;
     run.emit(EventKind::WorkerDead {
         slice: None,
-        session_id: session_id.to_string(),
-        exit_code: exit.code,
+        session_id: dead.session_id.to_string(),
+        exit_code: dead.exit_code,
     })?;
-    let code = exit.code.map_or("exited (code unknown)".to_string(), |c| {
-        format!("exited {c}")
-    });
+    let code = dead
+        .exit_code
+        .map_or("exited (code unknown)".to_string(), |c| {
+            format!("exited {c}")
+        });
     answers::add_note(
         feature_dir,
         None,
-        &format!("Dead {what} worker"),
-        &format!("session {session_id} {code} with no result."),
+        &format!("Dead {} worker", dead.what),
+        &format!("session {} {code} {}.", dead.session_id, dead.cause),
     )?;
     say(
         out,
-        &format!("closeout: {what} worker {session_id} died ({code}) — once more, then a block"),
+        &format!(
+            "closeout: {} worker {} died ({code}, {}) — once more, then a block",
+            dead.what, dead.session_id, dead.cause
+        ),
     )?;
     Ok(())
 }
@@ -3296,5 +3379,41 @@ mod tests {
         for want in ["## Cost vs catch", "## Where I guessed", "## Score"] {
             assert!(t.contains(want), "{want}");
         }
+    }
+
+    #[test]
+    fn unfinished_flags_missing_status_or_done_without_retro() {
+        let tmp = tempfile::tempdir().unwrap();
+        let board = Status {
+            number: 1,
+            dir: "docs/features/001-x".to_string(),
+            ..Default::default()
+        };
+        let feat = tmp.path().join(&board.dir);
+        fs::create_dir_all(&feat).unwrap();
+
+        let no_status = Summary {
+            has_result: true,
+            status_hint: None,
+            ..Default::default()
+        };
+        let done = Summary {
+            has_result: true,
+            status_hint: Some(StatusHint::Done),
+            ..Default::default()
+        };
+        let blocked = Summary {
+            has_result: true,
+            status_hint: Some(StatusHint::Blocked),
+            ..Default::default()
+        };
+
+        assert!(unfinished(&no_status, tmp.path(), &board).is_some());
+        assert!(unfinished(&done, tmp.path(), &board).is_some());
+        assert!(unfinished(&blocked, tmp.path(), &board).is_none());
+
+        fs::write(feat.join("retro.md"), "# Retro\n").unwrap();
+        assert!(unfinished(&no_status, tmp.path(), &board).is_some());
+        assert!(unfinished(&done, tmp.path(), &board).is_none());
     }
 }

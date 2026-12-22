@@ -51,7 +51,9 @@
 //     sets neither `building` nor `done` and carries no `docs set` call, so
 //     the slice is `done` only if the driver writes it.
 //   On a polish: slices: {"02": "building"} forces slice statuses first;
-//     skip: ["retro", "body", "findings"] leaves those out; friction: text is
+//     skip: ["retro", "body", "findings"] leaves those out; status: false
+//     emits a result with no `STATUS:` line and no assistant `STATUS: done`
+//     text; friction: text is
 //     the retro's `## Framework friction → factory` section; subagents: n
 //     replays polish-subagents.jsonl and writes `subagents/agent-<i>.jsonl`
 //     under the session's transcript dir in $CLAUDE_CONFIG_DIR, and
@@ -440,16 +442,22 @@ if (role === 'polish') {
   if (!skip.has('retro')) tool('Write', { file_path: retro, content: retroText })
   docsCall(reviewed, '')
   if (!skip.has('body')) tool('Write', { file_path: body, content: fs.readFileSync(body, 'utf8') })
-  emit(assistant([{ type: 'text', text: 'STATUS: done' }]))
-  result([
-    'STATUS: done',
-    `FIXED: ${rel} — stub polish (spawn ${n})`,
-    ...(skip.has('findings') ? [] : ['FINDINGS high=1 medium=2 low=3 fixed=4 parked=2']),
-    skip.has('retro') ? 'RETRO: not written: skipped' : 'RETRO: written',
-    skip.has('body') ? 'PR_BODY: not written: skipped' : 'PR_BODY: written',
-    'DECISIONS: none',
-    'BLOCK: none',
-  ])
+  if (step.status === false) {
+    const text = 'Waiting on the UX pass to finish.'
+    emit(assistant([{ type: 'text', text }]))
+    result([text])
+  } else {
+    emit(assistant([{ type: 'text', text: 'STATUS: done' }]))
+    result([
+      'STATUS: done',
+      `FIXED: ${rel} — stub polish (spawn ${n})`,
+      ...(skip.has('findings') ? [] : ['FINDINGS high=1 medium=2 low=3 fixed=4 parked=2']),
+      skip.has('retro') ? 'RETRO: not written: skipped' : 'RETRO: written',
+      skip.has('body') ? 'PR_BODY: not written: skipped' : 'PR_BODY: written',
+      'DECISIONS: none',
+      'BLOCK: none',
+    ])
+  }
   process.exit(0)
 }
 
