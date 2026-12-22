@@ -120,3 +120,19 @@ fn checkpoint_evidence_goes_in_one_directory_per_row_key() {
         assert_unique_passage("checkpoint Record step", record, needle);
     }
 }
+
+#[test]
+fn checkpoint_prove_covers_dates_observations_and_in_place_states() {
+    let prove = line_starting(
+        "the checkpoint contract",
+        pack::CONTRACT_CHECKPOINT,
+        "2. **Prove**",
+    );
+    for needle in [
+        "A proof whose expected result depends on today runs under two dates, a weekday and a weekend day, or computes its expectation from the app's own clock.",
+        "Anything wrong you see while driving is a defect even when no row names it: fix it like a failing row and list it under **Fixed**, or block when you cannot fix it.",
+        "An accessibility row first opens each in-place state the covered slices add (an edit form, a composer, a dialog), then checks.",
+    ] {
+        assert_unique_passage("checkpoint Prove step", prove, needle);
+    }
+}

@@ -3,7 +3,11 @@
 **Source**: [`prd.md`](prd.md) → §4 FR-2 (the text half), §6 FR-4, §7 FR-5, §8 FR-6, §10 QA plan. **Depends on**: 01 (same files: slice 01 rewrites the Prove and Record steps of `assets/contract-checkpoint.md` and the test `tests/asset_text.rs::checkpoint_evidence_goes_in_one_directory_per_row_key`). Independent of 02: no shared file.
 **Created**: 2026-12-22
 
-**Progress**: _(written as it lands — what was built, the gate numbers, what a review caught)_
+**Progress**: Added the positive-twin rule (`skills/harness/references/skill-template.md`, `assets/contract-checkpoint.md`), the `red if:` rule and builder red-check step (`skills/slice/SKILL.md`, `assets/docs/slice.scaffold.md`, `assets/contract-slice.md`), the three checkpoint Prove passages for day-relative proofs, observed defects, and in-place accessibility states (`assets/contract-checkpoint.md`), and the `375px` width convention (`skills/prd/SKILL.md`, `assets/docs/prd.scaffold.md`, `skills/slice/SKILL.md`), with unique-passage tests (`tests/skills_bundle.rs`, `tests/asset_text.rs`, `tests/delivery_hardening.rs`) and relocked `skills/bundle.lock` · inner loop: 1 run, 0 red, 4 min — caught: nothing · deviations: AD-1 (bumped `0.22.0` → `0.22.1` in `Cargo.toml`, `Cargo.lock`, and `mods/cockpit/*` so `skills/bundle.lock` could relock past tagged `v0.22.0`)
+- red if: negative_checks_carry_a_positive_twin — red, reverted
+- red if: acceptance_lines_name_a_red_if_the_builder_runs — red, reverted
+- red if: checkpoint_prove_covers_dates_observations_and_in_place_states — red, reverted
+- red if: widths_are_written_with_px — red, reverted
 
 **Slice**: Text only. The harness proof standards and the checkpoint Prove step require a positive twin for every negative check (FR-4). The slice skill, the slice scaffold and the builder contract add the `red if:` mutation each build task names and the builder runs (FR-5). The checkpoint Prove step gains three passages: two dates, observations are defects, and in-place states first (FR-6). The PRD skill, the PRD scaffold and the slice skill write widths as `375px` (FR-2's text half). Each rule gets a test asserting its passage occurs exactly once.
 
