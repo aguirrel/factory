@@ -128,7 +128,13 @@ No row is human, so there is no `qa-guide.md`.
 
 ## 11. Slices
 
-_(Not sliced yet. Run `/slice`, or write "No slices — build straight from this document" if it is small.)_
+Three slices, one branch (`feat/proofs-that-prove`), one PR, one commit per slice, Prove at the checkpoints.
+
+- **01, the spine**: Human rows owe evidence and the Proof column is found by its first word (FR-1, FR-3). It rewrites the pack marker, `unproven_rows`, `missing_named_tests`, `handed_line`, the stub's evidence loop and the checkpoint contract's Prove and Record steps. Both later slices build on those lines, so it goes first and alone.
+- **02**: named widths need a capture each (FR-2's code half). It depends on 01 for the same pack, driver and stub code.
+- **03**: the proof rules in skills and contracts (FR-4, FR-5, FR-6, and FR-2's text half). It depends on 01 for the same contract line and `tests/asset_text.rs`. It shares no file with 02, so 02 and 03 build in parallel.
+
+Checkpoints fall after the second done slice and once at the end. No QA row is human, so there is no `qa-guide.md`.
 
 ## 12. Non-goals
 
