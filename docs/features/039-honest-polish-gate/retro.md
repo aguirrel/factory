@@ -44,3 +44,31 @@ Leaks: the check reported clean (0.8% comment share). Nothing it should have cau
 ## Score
 
 4. The three bugs it targets are closed and verified by mutation, and polish found and fixed six real defects. One point off because the shipped skill text contradicted the shipped code, and only review caught it.
+
+## Numbers
+
+<!-- factory:numbers -->
+| role | workers | own | subagents | weighted | minutes | turns |
+|---|---:|---:|---:|---:|---:|---:|
+| build | 5 | 3687596 | — | 3687596 | 66 | 182 |
+| checkpoint | 2 | 295621 | 0 | 295621 | 3 | 20 |
+| polish | 1 | 711824 | 498018 | 1209842 | 14 | 37 |
+| total | 8 | 4695042 | 498018 | 5193060 | 84 | 239 |
+
+Knobs: build agy:gemini-4-neon-high/high user · fix claude:opus/high user · checkpoint claude:opus/high user · polish claude:opus/high user · budget 30000000 default · lanes 4 · factory 0.21.3 · agy 1.5.25 · claude 2.1.337
+
+Hypothesis: none
+
+quality: gate_red 0 · worker_gate_red 0 · fix_commits 0 · ci_red_rounds 0 · ci_reruns 0 · findings high=0 medium=2 low=14 fixed=10 parked=3 · decisions 5 decide 3 blocks 3
+
+Pack (build): slice 6616 · prd_sections 3089 · log 2434 · outline 9184 · lookup 1115 · contract 3810 · autonomy 10282 · lane_env 200 · inner_loop 191 · block_and_answer 568 · total 37489 · start_context 12917
+
+Compared with:
+
+| run | feature | weighted | slices | per slice | lines changed | per line | comment share | id hits |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 039-20261222-e705 (this run) | 039 | 5193060 | 4 | 1298265 | 2230 | 2329 | 0.8% | 0 |
+| 038-20261205-8160 | 038 | 949431 | 1 | 949431 | 896 | 1060 | 3.0% | 0 |
+| 037-20261205-825e | 037 | 2116920 | 1 | 2116920 | 1303 | 1625 | 0.3% | 0 |
+| 036-20261205-3070 | 036 | 2153162 | 1 | 2153162 | 1385 | 1555 | 0.9% | 0 |
+<!-- /factory:numbers -->
