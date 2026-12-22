@@ -7,6 +7,9 @@
 - red if: negative_checks_carry_a_positive_twin — red, reverted
 - red if: acceptance_lines_name_a_red_if_the_builder_runs — red, reverted
 - red if: checkpoint_prove_covers_dates_observations_and_in_place_states — red, reverted
+- evidence FR-4: cp-1/FR-4/test-transcript.txt
+- evidence FR-5: cp-1/FR-5/test-transcript.txt
+- evidence FR-6: cp-1/FR-6/test-transcript.txt
 - red if: widths_are_written_with_px — red, reverted
 
 **Slice**: Text only. The harness proof standards and the checkpoint Prove step require a positive twin for every negative check (FR-4). The slice skill, the slice scaffold and the builder contract add the `red if:` mutation each build task names and the builder runs (FR-5). The checkpoint Prove step gains three passages: two dates, observations are defects, and in-place states first (FR-6). The PRD skill, the PRD scaffold and the slice skill write widths as `375px` (FR-2's text half). Each rule gets a test asserting its passage occurs exactly once.

@@ -4,6 +4,8 @@
 **Created**: 2026-12-22
 
 **Progress**: Parsed `px` widths (240–3840) into `QaRow` and appended `widths:` markers to checkpoint pack lines (`src/pack.rs`), required per-width regular-file captures matched by maximal digit runs in `unproven_rows` with updated second-send-back block copy (`src/checkpoint.rs`), and added stub `widths:` mode plus unit and fixture tests (`tests/stubs/claude`, `tests/checkpoints.rs`) · inner loop: 1 runs, 0 red, 3 min — caught: nothing · deviations: none
+- evidence FR-2.1: cp-1/FR-2.1/test-transcript.txt
+- evidence FR-2.2: cp-1/FR-2.2/test-transcript.txt
 
 **Slice**: Every width a QA row writes as `375px` needs a capture in that row's evidence directory whose filename carries the number. A missing one sends the checkpoint back, naming the width. The text half of FR-2 belongs to slice 03: telling PRD authors to write `375px`, and the slice skill's `(375px)`. This slice touches no skill or scaffold.
 
