@@ -11,6 +11,10 @@
 - `closeout_gate_unchanged_polish_tip_uses_cache_and_writes_closeout_row`: panicked on `closeout_rows.len()` (`0 != 1`) with `closeout_gate` short-circuited to `Ok(None)`.
 - `closeout_gate_final_red_blocks_naming_final_command`: timed out waiting for `closeout_blocked` (run shipped and finished without running `final`) with `closeout_gate` short-circuited to `Ok(None)`.
 Deviations: updated 2 unlisted pre-existing tests whose assertions contradicted FR-3 (AD-3, `decide`). Prove row FR-3 left for the checkpoint.
+- Checkpoint 2 evidence (FR-1): `cp-2/FR-1/gate-transcript.txt`
+- Checkpoint 2 evidence (FR-2): `cp-2/FR-2/gate-transcript.txt`
+- Checkpoint 2 evidence (FR-3): `cp-2/FR-3/gate-transcript.txt`
+- Checkpoint 2 evidence (FR-4): `cp-2/FR-4/gate-transcript.txt`
 
 **Slice**: Between polish and `ship`, the driver resets a lane to the feature tip and runs `gate`, then `final` when declared, through the checkpoint's gate runner generalised to a site. Green → ship. Red → no ship, no push, a block; an answer re-runs the gate. A closeout run writes a `gates` row with `kind = "closeout"` and `checkpoint` NULL.
 
