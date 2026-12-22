@@ -256,10 +256,11 @@ fn a_worker_inner_run_is_a_gates_row_with_source_worker() {
     }
     assert_eq!(worker.iter().filter(|g| g.red).count(), 1);
     let driver: Vec<&GateRow> = gates.iter().filter(|g| g.source == "driver").collect();
-    assert_eq!(driver.len(), 1);
+    assert_eq!(driver.len(), 2);
     assert_eq!(driver[0].kind, "checkpoint");
-    // The stub's inner run never executes gate.sh: the fixture gate log has only the driver's run.
-    assert_eq!(fx.gate_log().len(), 1, "{:?}", fx.gate_log());
+    assert_eq!(driver[1].kind, "closeout");
+    // The stub's inner run never executes gate.sh: the fixture gate log has only the driver's runs.
+    assert_eq!(fx.gate_log().len(), 2, "{:?}", fx.gate_log());
 }
 
 #[test]
@@ -286,7 +287,7 @@ fn report_prints_the_retro_keys_then_the_run_keys() {
     assert_eq!(value(&lines, "slices"), "3");
     assert_eq!(value(&lines, "checkpoints"), "1");
     assert_eq!(value(&lines, "ci_cycles"), "0");
-    assert_eq!(value(&lines, "gate_runs"), "1");
+    assert_eq!(value(&lines, "gate_runs"), "2");
     assert_eq!(value(&lines, "gate_red"), "0");
     assert_eq!(
         value(&lines, "workers"),

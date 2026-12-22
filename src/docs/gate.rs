@@ -1,14 +1,15 @@
-//! Checks a gate's entry point exists and never runs it; stdout is the bare command the driver lifts, warnings go to stderr.
+//! Checks a gate's entry point exists; prints the bare command by default or runs it with `--run`, warnings go to stderr.
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::process::{ExitStatus, Stdio};
 
 use serde_json::Value;
 
 use super::project::{self, Project};
 use super::{Gate, Harness};
 use crate::error::io;
-use crate::{Error, Result};
+use crate::{Error, Result, memcap};
 
 /// Gate script names, best first.
 pub const NAMES: [&str; 6] = ["verify", "check", "ci", "ci:check", "qa", "test"];
@@ -436,9 +437,10 @@ pub struct Flags {
     pub final_gate: bool,
     pub full: bool,
     pub candidates: bool,
+    pub run: bool,
 }
 
-/// Exit 1 when nothing is declared to print.
+/// Exit 1 when nothing is declared; with `--run`, returns the gate command's exit status.
 pub fn run(
     root: &Path,
     args: &[String],
@@ -450,6 +452,11 @@ pub fn run(
     let say = |w: &mut dyn Write, s: &str| writeln!(w, "{s}").map_err(io("write"));
     match args.first().map(String::as_str) {
         Some("set") => {
+            if flags.run {
+                return Err(Error::Msg(
+                    "`--run` cannot be passed to `set`; usage: factory docs gate set \"<command>\"  ·  factory docs gate set --inner \"<command>\"  ·  factory docs gate set --final \"<command>\"".into(),
+                ));
+            }
             if flags.full {
                 return Err(Error::Msg(
                     "`--full` cannot be passed to `set`; usage: factory docs gate set \"<command>\"  ·  factory docs gate set --inner \"<command>\"  ·  factory docs gate set --final \"<command>\"".into(),
@@ -497,15 +504,29 @@ pub fn run(
             return Ok(0);
         }
         Some(other) => {
-            return Err(Error::Msg(format!(
-                "unknown gate argument \"{other}\"; usage: factory docs gate [set <cmd>] [--inner] [--final] [--full] [--candidates]"
-            )));
+            let mut msg = format!(
+                "unknown gate argument \"{other}\"; usage: factory docs gate [set <cmd>] [--run] [--inner] [--final] [--full] [--candidates]"
+            );
+            if !other.is_empty() && other.chars().all(|c| c.is_ascii_digit()) {
+                msg.push_str(" (`factory docs gate` takes no feature number)");
+            }
+            return Err(Error::Msg(msg));
         }
         None => {}
     }
     if flags.final_gate {
         return Err(Error::Msg(
-            "`--final` requires `set`; usage: factory docs gate set --final \"<command>\"  ·  factory docs gate [--full | --inner | --candidates]".into(),
+            "`--final` requires `set`; usage: factory docs gate set --final \"<command>\"  ·  factory docs gate [--run] [--full | --inner | --candidates]".into(),
+        ));
+    }
+    if flags.run && flags.inner {
+        return Err(Error::Msg(
+            "cannot pass both `--run` and `--inner` to `factory docs gate`".into(),
+        ));
+    }
+    if flags.run && flags.candidates {
+        return Err(Error::Msg(
+            "cannot pass both `--run` and `--candidates` to `factory docs gate`".into(),
         ));
     }
     if flags.inner && flags.full {
@@ -527,6 +548,10 @@ pub fn run(
         return Ok(0);
     }
     let g = status(root, p.gate.as_deref());
+    if flags.run && g.status == "none" {
+        say(err, "no gate declared")?;
+        return Ok(1);
+    }
     if flags.candidates || g.status == "none" {
         let c = candidates(root);
         let none = g.status == "none";
@@ -559,26 +584,80 @@ pub fn run(
         return Ok(i32::from(none));
     }
     let declared = g.declared.as_deref().unwrap_or("");
-    if flags.full
-        && let Some(final_cmd) = project::final_cmd(root)?
-    {
-        let combined = compose_full(declared, &final_cmd)?;
-        let check_cmd = format!("{} && {}", declared.trim(), final_cmd);
-        let full_status = status(root, Some(&check_cmd));
-        say(out, &combined)?;
-        if full_status.status != "ok" {
+    let cmds = commands(root, declared, flags.full)?;
+    let check_status = if cmds.len() > 1 {
+        let joined = cmds
+            .iter()
+            .map(|c| c.trim())
+            .collect::<Vec<_>>()
+            .join(" && ");
+        status(root, Some(&joined))
+    } else {
+        g
+    };
+    if flags.run {
+        if check_status.status != "ok" {
             say(
                 err,
-                &format!("! {}", full_status.detail.as_deref().unwrap_or("")),
+                &format!("! {}", check_status.detail.as_deref().unwrap_or("")),
             )?;
+            let _ = err.flush();
         }
-        return Ok(0);
+        return exec_commands(root, &cmds);
     }
-    say(out, declared)?;
-    if g.status != "ok" {
-        say(err, &format!("! {}", g.detail.as_deref().unwrap_or("")))?;
+    let printed = match cmds.as_slice() {
+        [first, second] => compose_full(first, second)?,
+        [only] => only.clone(),
+        _ => unreachable!(),
+    };
+    say(out, &printed)?;
+    if check_status.status != "ok" {
+        say(
+            err,
+            &format!("! {}", check_status.detail.as_deref().unwrap_or("")),
+        )?;
     }
     Ok(0)
+}
+
+fn commands(root: &Path, declared: &str, full: bool) -> Result<Vec<String>> {
+    let mut cmds = vec![declared.to_string()];
+    if full && let Some(final_cmd) = project::final_cmd(root)? {
+        cmds.push(final_cmd);
+    }
+    Ok(cmds)
+}
+
+fn exec_commands(root: &Path, cmds: &[String]) -> Result<i32> {
+    for script in cmds {
+        let (mut cmd, _) = memcap::shell_command(script, None, None);
+        let status = cmd
+            .current_dir(root)
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+            .map_err(io("run gate"))?;
+        let code = exit_code(status);
+        if code != 0 {
+            return Ok(code);
+        }
+    }
+    Ok(0)
+}
+
+fn exit_code(status: ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return 128 + sig;
+        }
+    }
+    1
 }
 
 fn has_unquoted_shell_comment(cmd: &str) -> bool {

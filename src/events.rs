@@ -128,7 +128,7 @@ pub enum EventKind {
         n: u32,
         covers: Vec<u32>,
     },
-    /// `log` is `runs/<id>/gates/<n>-<attempt>.log`.
+    /// `log` is relative to the run dir: `gates/<n>-<attempt>.log`, or `gates/closeout-<attempt>.log` when `site` is `"closeout"`.
     GateRun {
         n: u32,
         attempt: u32,
@@ -137,6 +137,8 @@ pub enum EventKind {
         red: bool,
         minutes: f64,
         log: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
     },
     /// Written before the gate's transcript is created at `log`.
     GateStarted {
@@ -144,6 +146,8 @@ pub enum EventKind {
         attempt: u32,
         cmd: String,
         log: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
     },
     /// No process ran; `log` is the earlier run's transcript.
     GateCached {
@@ -153,6 +157,8 @@ pub enum EventKind {
         cmd: String,
         red: bool,
         log: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
     },
     FixSpawned {
         n: u32,
@@ -333,6 +339,12 @@ impl EventKind {
             .get("slice")
             .and_then(|v| v.as_u64())
             .map(|n| format!("{n:02}"))
+            .or_else(|| {
+                o.get("site")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
             .or_else(|| o.get("n").and_then(|v| v.as_u64()).map(|n| n.to_string()))
             .or_else(|| {
                 ["block_id", "id", "check", "literal", "reason"]
@@ -555,6 +567,7 @@ mod tests {
                     attempt: 1,
                     cmd: "make gate".into(),
                     log: "gates/2-1.log".into(),
+                    site: None,
                 },
                 serde_json::json!({"kind":"gate_started","n":2,"attempt":1,"cmd":"make gate","log":"gates/2-1.log"}),
             ),
@@ -709,6 +722,41 @@ mod tests {
         let e: Event = serde_json::from_str(refused).unwrap();
         assert!(
             matches!(e.kind, EventKind::MergeRefused { ref block_id, .. } if block_id == "BLOCK-1")
+        );
+    }
+
+    #[test]
+    fn gate_run_serialises_site_for_closeout_and_omits_it_for_checkpoint() {
+        let checkpoint = EventKind::GateRun {
+            n: 2,
+            attempt: 1,
+            cmd: "./gate.sh".into(),
+            red: false,
+            minutes: 0.5,
+            log: "gates/2-1.log".into(),
+            site: None,
+        };
+        let cp_json = serde_json::to_value(&checkpoint).unwrap();
+        assert!(cp_json.get("site").is_none(), "{cp_json}");
+        assert_eq!(
+            serde_json::from_value::<EventKind>(cp_json).unwrap(),
+            checkpoint
+        );
+
+        let closeout = EventKind::GateRun {
+            n: 0,
+            attempt: 1,
+            cmd: "./gate.sh".into(),
+            red: true,
+            minutes: 0.25,
+            log: "gates/closeout-1.log".into(),
+            site: Some("closeout".into()),
+        };
+        let co_json = serde_json::to_value(&closeout).unwrap();
+        assert_eq!(co_json["site"], "closeout");
+        assert_eq!(
+            serde_json::from_value::<EventKind>(co_json).unwrap(),
+            closeout
         );
     }
 }

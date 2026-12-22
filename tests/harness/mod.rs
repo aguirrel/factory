@@ -588,23 +588,27 @@ fn build_env(
     node: &Path,
     git: &Path,
 ) -> BTreeMap<String, String> {
-    let mut dirs: Vec<PathBuf> = vec![stubs_dir()];
+    let mut host_dirs: Vec<PathBuf> = Vec::new();
     for tool in [
         node.to_path_buf(),
         git.to_path_buf(),
         find_in_path("sh").expect("sh on PATH"),
     ] {
-        dirs.push(tool.parent().expect("tool dir").to_path_buf());
+        host_dirs.push(tool.parent().expect("tool dir").to_path_buf());
     }
-    dirs.push(PathBuf::from("/usr/bin"));
-    dirs.push(PathBuf::from("/bin"));
-    let mut seen = Vec::new();
-    for d in dirs {
-        if !seen.contains(&d) {
-            seen.push(d);
+    host_dirs.push(PathBuf::from("/usr/bin"));
+    host_dirs.push(PathBuf::from("/bin"));
+    let mut seen_canon: Vec<PathBuf> = Vec::new();
+    let mut dirs: Vec<PathBuf> = vec![stubs_dir()];
+    for d in host_dirs {
+        let canon = fs::canonicalize(&d).unwrap_or_else(|_| d.clone());
+        if seen_canon.contains(&canon) {
+            continue;
         }
+        seen_canon.push(canon.clone());
+        dirs.push(isolate_host_dir(base, &canon));
     }
-    let path = seen
+    let path = dirs
         .iter()
         .map(|d| d.to_str().expect("utf8 path"))
         .collect::<Vec<_>>()
@@ -639,6 +643,64 @@ fn build_env(
     ])
 }
 
+/// Mirrors a host PATH directory without provider CLIs so tests never see host installs like `/usr/bin/codex`.
+fn isolate_host_dir(base: &Path, dir: &Path) -> PathBuf {
+    let hidden: Vec<&'static str> = factory::provider::Provider::ALL
+        .iter()
+        .flat_map(|p| p.binaries().iter().copied())
+        .collect();
+    if !hidden.iter().any(|name| dir.join(name).exists()) {
+        return dir.to_path_buf();
+    }
+    let mtime_ns = fs::metadata(dir)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let key = factory::metrics::sha256_hex(
+        format!("{}\0{mtime_ns}\0{}", dir.display(), hidden.join(",")).as_bytes(),
+    );
+    let cache_root = option_env!("CARGO_TARGET_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| base.to_path_buf());
+    let dest = cache_root.join(format!("path-mirror-{}", &key[..16]));
+    if dest.is_dir() {
+        return dest;
+    }
+    let tag = base
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("fixture");
+    let tmp = cache_root.join(format!(
+        "path-mirror-{}.{}.{tag}.tmp",
+        &key[..16],
+        std::process::id(),
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("create path mirror tmp");
+    for entry in fs::read_dir(dir).expect("read host dir").flatten() {
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|n| hidden.contains(&n)) {
+            continue;
+        }
+        std::os::unix::fs::symlink(entry.path(), tmp.join(&name)).expect("mirror host binary");
+    }
+    if fs::rename(&tmp, &dest).is_err() {
+        let _ = fs::remove_dir_all(&tmp);
+        assert!(
+            dest.is_dir(),
+            "mirror {} missing after race",
+            dest.display()
+        );
+    }
+    dest
+}
+
+fn is_worker_shim(p: &Path) -> bool {
+    p.metadata().is_ok_and(|m| m.len() < 64 * 1024)
+        && fs::read_to_string(p).is_ok_and(|t| t.contains(factory::cli::hook::NEVER_HINT))
+}
+
 pub fn find_in_path(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH")?
         .to_str()?
@@ -647,6 +709,7 @@ pub fn find_in_path(name: &str) -> Option<PathBuf> {
         .find(|p| {
             p.metadata()
                 .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                && !is_worker_shim(p)
         })
 }
 

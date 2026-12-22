@@ -727,7 +727,52 @@ fn formal_playbook_is_shared_and_referenced_across_lifecycle_skills() {
 }
 
 #[test]
-fn polish_skill_runs_docs_gate_full() {
+fn polish_skill_runs_the_gate_with_run_full() {
     let text = fs::read_to_string(root().join("skills/polish/SKILL.md")).unwrap();
-    assert_unique_passage("polish/SKILL.md", &text, "factory docs gate --full");
+    assert_unique_passage("polish/SKILL.md", &text, "factory docs gate --run --full");
+    assert!(
+        !text.contains("factory docs gate --full"),
+        "polish/SKILL.md must not keep the print-only `factory docs gate --full`"
+    );
+    let fix = section("polish/SKILL.md", "## 5. Fix", "## 6.");
+    assert_unique_passage("polish §5", &fix, "Its exit code is the verdict.");
+    assert!(
+        !fix.contains("prints it"),
+        "polish §5 must not say the gate command prints it"
+    );
+    assert_unique_passage("polish §5", &fix, "when it says `no gate declared`");
+    assert!(
+        !fix.contains("when it exits 1"),
+        "polish §5 must not read a red gate's exit 1 as no gate"
+    );
+}
+
+#[test]
+fn polish_skill_waits_for_every_reviewer_and_notes_headless_turn() {
+    let collect = section("polish/SKILL.md", "## 1.", "## 2.");
+    assert_unique_passage("polish §1", &collect, "ending your turn ends the session");
+    assert_unique_passage("polish §1", &collect, "Wait for every reviewer you started");
+}
+
+#[test]
+fn polish_contract_treats_missing_status_or_retro_as_dead() {
+    let text = fs::read_to_string(root().join("assets/contract-polish.md")).unwrap();
+    assert_unique_passage(
+        "assets/contract-polish.md",
+        &text,
+        "counts as a dead worker",
+    );
+    assert_unique_passage(
+        "assets/contract-polish.md",
+        &text,
+        "a return without the `STATUS:` block, or `STATUS: done` without `retro.md`, counts as a dead worker",
+    );
+    let retro = text
+        .lines()
+        .find(|l| l.starts_with("RETRO:"))
+        .expect("RETRO line in return block");
+    assert!(
+        retro.contains("not written") && retro.contains("blocked"),
+        "RETRO line must restrict `not written` to `blocked`: {retro}"
+    );
 }

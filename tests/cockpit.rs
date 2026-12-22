@@ -250,7 +250,7 @@ fn wait_relays_the_block_the_still_running_line_the_dead_driver_and_the_end() {
         &format!("run {id} · finished"),
         "done: 01, 02, 03",
         "lanes: 2 — 1: free · 2: free",
-        "checkpoints: 1 done · last gate: green (checkpoint 1 attempt 1, 0.00 min)",
+        "checkpoints: 1 done · last gate: green (closeout attempt 1, 0.00 min)",
         "open: none",
         &format!("PR: {PR_URL}"),
         "run_finished",

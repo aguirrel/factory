@@ -549,7 +549,7 @@ fn a_finished_board_polishes_ships_pushes_and_opens_the_draft_pr() {
             rr.gate_red,
             rr.ci_cycles
         ),
-        (Some(3), Some(2), Some(2), Some(0), Some(0))
+        (Some(3), Some(2), Some(3), Some(0), Some(0))
     );
     let rep = report_json(&fx, &dir);
     let row_numbers = [
@@ -664,6 +664,8 @@ fn a_finished_board_polishes_ships_pushes_and_opens_the_draft_pr() {
         [
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "shipped",
             "pr_opened",
             "ci_green",
@@ -898,54 +900,6 @@ fn stand_in_relay(file: &str) -> String {
 }
 
 #[test]
-fn a_retro_the_polish_worker_left_out_is_a_flagged_stand_in() {
-    let (fx, dir, body, relayed) = stood_in_run("closeout-stand-in-retro", &["retro"]);
-    let polish_sha = sha_of(&fx, "fix(001): polish review fixes");
-    assert!(files_of(&fx, &polish_sha).contains(&RETRO.to_string()));
-    assert!(!fx.read(RETRO).contains("Stub retro"), "{}", fx.read(RETRO));
-    assert!(
-        fx.read(RETRO).starts_with("# Retro — PRD-001\n"),
-        "{}",
-        fx.read(RETRO)
-    );
-    assert!(
-        fx.read(RETRO).contains(
-            "A comment or name the leaks check should have caught: `file:line` and the line.\n"
-        ),
-        "{}",
-        fx.read(RETRO)
-    );
-    let stood = of_kind(&dir, "template_stand_in");
-    assert_eq!(stood.len(), 1, "{stood:?}");
-    assert_eq!(stood[0]["what"], "retro");
-    assert_eq!(stood[0]["path"], RETRO);
-    assert_eq!(
-        body.lines().next().unwrap(),
-        format!(
-            "**Template stand-in:** the retro (`{RETRO}`) is factory's template — the polish worker wrote none."
-        )
-    );
-    assert!(
-        body.contains("\n\n## PRD-001 — Fixture\n\nStub PR body"),
-        "{body}"
-    );
-    assert_eq!(body.matches("**Template stand-in").count(), 1, "{body}");
-    assert!(relayed.contains(&stand_in_relay(RETRO)), "{relayed}");
-    assert_eq!(
-        kinds_from(&dir, "polish_spawned"),
-        [
-            "polish_spawned",
-            "template_stand_in",
-            "polish_done",
-            "shipped",
-            "pr_opened",
-            "ci_green",
-            "run_finished"
-        ]
-    );
-}
-
-#[test]
 fn a_pr_body_the_polish_worker_left_out_is_a_flagged_stand_in() {
     let (fx, dir, body, relayed) = stood_in_run("closeout-stand-in-body", &["body"]);
     assert!(fx.read(RETRO).contains("Stub retro"), "the worker's retro");
@@ -961,28 +915,6 @@ fn a_pr_body_the_polish_worker_left_out_is_a_flagged_stand_in() {
         "{body}"
     );
     assert!(relayed.contains(&stand_in_relay(&path)), "{relayed}");
-}
-
-#[test]
-fn a_polish_worker_that_wrote_neither_gets_both_flagged() {
-    let (_fx, dir, body, relayed) = stood_in_run("closeout-stand-in-both", &["retro", "body"]);
-    let path = dir.join("pr-body.md").display().to_string();
-    let stood = of_kind(&dir, "template_stand_in");
-    let named: Vec<(&str, &str)> = stood
-        .iter()
-        .map(|e| (e["what"].as_str().unwrap(), e["path"].as_str().unwrap()))
-        .collect();
-    assert_eq!(named, [("retro", RETRO), ("pr_body", path.as_str())]);
-    assert_eq!(
-        body.lines().next().unwrap(),
-        format!(
-            "**Template stand-ins:** this PR body and the retro (`{RETRO}`) are factory's templates — the polish worker wrote neither."
-        )
-    );
-    assert_eq!(body.matches("**Template stand-in").count(), 1, "{body}");
-    for file in [RETRO, path.as_str()] {
-        assert!(relayed.contains(&stand_in_relay(file)), "{relayed}");
-    }
 }
 
 #[test]
@@ -1047,10 +979,12 @@ fn a_slice_not_done_at_ship_blocks_the_closeout_in_phase_polish() {
     assert!(log.contains("**Recommended:** 1"), "{log}");
 
     assert_eq!(
-        kinds_from(&dir, "polish_spawned")[..4],
+        kinds_from(&dir, "polish_spawned")[..6],
         [
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "closeout_blocked",
             "run_waiting"
         ]
@@ -1187,6 +1121,8 @@ fn a_red_check_gets_one_fix_round_then_green() {
         [
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "shipped",
             "pr_opened",
             "ci_red",
@@ -2081,6 +2017,35 @@ fn proceed_to_the_dead_polish_block_ships_without_a_third_worker() {
 }
 
 #[test]
+fn proceed_past_dead_polish_workers_flags_both_template_stand_ins() {
+    let fx = Fixture::new("closeout-polish-proceed-stand-ins");
+    fx.chain();
+    fx.write_plan(&plan_with(&[step("dead"), step("dead")]));
+    let dir = start(&fx);
+    let blocked = wait_block(&fx, &dir, 90);
+    assert_eq!(blocked["question"], "Two polish workers died");
+    wait_parked(&fx, &dir, 1, 30);
+    answer(&fx, "BLOCK-1", "proceed");
+    wait_phase(&fx, &dir, "finished", 90);
+    let stood = of_kind(&dir, "template_stand_in");
+    let whats: Vec<&str> = stood.iter().filter_map(|e| e["what"].as_str()).collect();
+    assert_eq!(whats, ["retro", "pr_body"], "{stood:?}");
+    assert_eq!(stood[0]["path"], RETRO);
+    assert!(
+        fx.read(RETRO).starts_with("# Retro — PRD-001"),
+        "{}",
+        fx.read(RETRO)
+    );
+    let body = fs::read_to_string(dir.join("pr-body.md")).unwrap();
+    assert!(
+        body.starts_with(&format!(
+            "**Template stand-ins:** this PR body and the retro (`{RETRO}`) are factory's templates — the polish worker wrote neither.\n\n## PRD-001 — fixture\n"
+        )),
+        "{body}"
+    );
+}
+
+#[test]
 fn two_dead_polish_workers_block_and_the_answer_spawns_a_third() {
     let fx = Fixture::new("closeout-polish-dead");
     fx.chain();
@@ -2633,8 +2598,8 @@ fn polish_and_ci_fix_respawns_keep_their_lane_edits() {
     let fx = Fixture::new("closeout-polish-respawn-lane");
     fx.chain();
     fx.write_plan(&plan_with(&[
-        json!({"outcome": "dead", "sh": "printf kept > kept-polish.txt"}),
-        json!({"outcome": "polish", "sh": "test -f kept-polish.txt"}),
+        json!({"outcome": "dead", "sh": "printf dropped > dropped-polish.txt"}),
+        json!({"outcome": "polish", "sh": "test ! -e dropped-polish.txt"}),
     ]));
     let dir = start(&fx);
     wait_phase(&fx, &dir, "finished", 120);
@@ -2642,7 +2607,7 @@ fn polish_and_ci_fix_respawns_keep_their_lane_edits() {
     assert_eq!(fx.calls().len(), 7, "{:?}", fx.calls());
     let polish_sha = sha_of(&fx, "fix(001): polish review fixes");
     assert!(
-        files_of(&fx, &polish_sha).contains(&"kept-polish.txt".to_string()),
+        !files_of(&fx, &polish_sha).contains(&"dropped-polish.txt".to_string()),
         "{:?}",
         files_of(&fx, &polish_sha)
     );
@@ -2886,4 +2851,290 @@ fn open_pr_injects_closes_lines_on_create_fallback_and_resume_edit() {
     assert!(body.contains("Stub PR body"), "{body}");
     assert!(!body.contains("Closes #"), "{body}");
     assert!(!sent_body(&fx, "create").contains("Closes #"));
+}
+
+#[test]
+fn polish_worker_that_ends_its_turn_without_status_respawns_on_reset_lane() {
+    let fx = Fixture::new("closeout-polish-no-status");
+    fx.chain();
+    fx.write_plan(&plan_with(&[
+        json!({"outcome": "polish", "status": false, "touch": ["src/spawn1-marker.txt"]}),
+        json!({"outcome": "polish", "touch": ["src/spawn2.txt"]}),
+    ]));
+    let dir = start(&fx);
+    wait_phase(&fx, &dir, "finished", 90);
+    assert_eq!(of_kind(&dir, "polish_spawned").len(), 2);
+    assert_eq!(of_kind(&dir, "worker_dead").len(), 1);
+    assert_eq!(of_kind(&dir, "shipped").len(), 1);
+    assert_eq!(count_subject(&fx, "fix(001): polish review fixes"), 1);
+    let polish_sha = sha_of(&fx, "fix(001): polish review fixes");
+    let files = files_of(&fx, &polish_sha);
+    assert!(files.contains(&"src/spawn2.txt".to_string()), "{files:?}");
+    assert!(
+        !files.contains(&"src/spawn1-marker.txt".to_string()),
+        "{files:?}"
+    );
+    assert!(!fx.path().join("src/spawn1-marker.txt").exists());
+    let notes = fx.log_of("note");
+    assert!(
+        notes.iter().any(|e| {
+            e["title"] == "Dead polish worker"
+                && e["body"]
+                    .as_str()
+                    .is_some_and(|b| b.contains("STATUS: return block"))
+        }),
+        "{notes:#?}"
+    );
+}
+
+#[test]
+fn polish_worker_that_ends_its_turn_twice_blocks_and_never_ships() {
+    let fx = Fixture::new("closeout-polish-no-status-twice");
+    fx.chain();
+    fx.write_plan(&plan_with(&[
+        json!({"outcome": "polish", "status": false, "touch": ["src/spawn1-marker.txt"]}),
+        json!({"outcome": "polish", "status": false, "touch": ["src/spawn2-marker.txt"]}),
+    ]));
+    let dir = start(&fx);
+    let blocked = wait_block(&fx, &dir, 90);
+    wait_phase(&fx, &dir, "waiting-owner", 30);
+    assert_eq!(blocked["phase"], "polish");
+    assert_eq!(blocked["question"], "Two polish workers died");
+    let notes = fx.log_of("note");
+    let causes: Vec<&str> = notes
+        .iter()
+        .filter(|e| e["title"] == "Dead polish worker")
+        .filter_map(|e| e["body"].as_str())
+        .collect();
+    assert_eq!(causes.len(), 2, "{notes:#?}");
+    assert!(
+        causes
+            .iter()
+            .all(|b| b.ends_with("without a STATUS: return block.")),
+        "{causes:?}"
+    );
+    assert!(of_kind(&dir, "shipped").is_empty());
+    assert_eq!(count_subject(&fx, "fix(001): polish review fixes"), 0);
+    assert!(gh_calls(&fx, "pr create").is_empty());
+}
+
+#[test]
+fn polish_worker_that_ends_its_turn_without_retro_respawns_without_stand_in() {
+    let fx = Fixture::new("closeout-polish-no-retro");
+    fx.chain();
+    fx.write_plan(&plan_with(&[
+        json!({"outcome": "polish", "skip": ["retro"], "touch": ["src/spawn1-marker.txt"]}),
+        json!({"outcome": "polish", "touch": ["src/spawn2.txt"]}),
+    ]));
+    let dir = start(&fx);
+    wait_phase(&fx, &dir, "finished", 90);
+    assert_eq!(of_kind(&dir, "polish_spawned").len(), 2);
+    assert_eq!(of_kind(&dir, "worker_dead").len(), 1);
+    assert_eq!(of_kind(&dir, "shipped").len(), 1);
+    assert!(
+        !of_kind(&dir, "template_stand_in")
+            .iter()
+            .any(|e| e["what"] == "retro"),
+        "{:?}",
+        of_kind(&dir, "template_stand_in")
+    );
+    assert_eq!(count_subject(&fx, "fix(001): polish review fixes"), 1);
+    let polish_sha = sha_of(&fx, "fix(001): polish review fixes");
+    let files = files_of(&fx, &polish_sha);
+    assert!(files.contains(&"src/spawn2.txt".to_string()), "{files:?}");
+    assert!(
+        !files.contains(&"src/spawn1-marker.txt".to_string()),
+        "{files:?}"
+    );
+    assert!(!fx.path().join("src/spawn1-marker.txt").exists());
+    assert!(fx.read(RETRO).contains("Stub retro"), "{}", fx.read(RETRO));
+    let notes = fx.log_of("note");
+    assert!(
+        notes.iter().any(|e| {
+            e["title"] == "Dead polish worker"
+                && e["body"].as_str().is_some_and(|b| b.contains("retro.md"))
+        }),
+        "{notes:#?}"
+    );
+}
+
+#[test]
+fn polish_worker_that_ends_its_turn_as_orphan_settles_dead_and_respawns() {
+    let fx = Fixture::new("closeout-polish-unfinished-orphan");
+    fx.chain();
+    fx.write_plan(&plan_with(&[
+        json!({"outcome": "polish", "status": false, "delay_ms": 3000, "touch": ["src/orphan-marker.txt"]}),
+        json!({"outcome": "polish", "touch": ["src/spawn2.txt"]}),
+    ]));
+    let dir = start(&fx);
+    wait_until(&fx, &dir, "the polish worker", 90, || {
+        state(&dir)["workers"]
+            .as_array()
+            .is_some_and(|w| w.iter().any(|w| w["role"] == "polish"))
+    });
+    let s = state(&dir);
+    let driver = s["pid"].as_u64().unwrap() as i32;
+    let polish = s["workers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["role"] == "polish")
+        .unwrap()["pid"]
+        .as_u64()
+        .unwrap() as u32;
+    assert_eq!(unsafe { libc::kill(driver, libc::SIGKILL) }, 0);
+    wait_until(&fx, &dir, "the orphan polish worker to exit", 30, || {
+        !factory::run::pid_alive(polish)
+    });
+    assert_eq!(count_subject(&fx, "fix(001): polish review fixes"), 0);
+
+    let out = factory(&fx, &["run", "001"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    wait_phase(&fx, &dir, "finished", 90);
+    assert_eq!(of_kind(&dir, "polish_spawned").len(), 2);
+    assert_eq!(of_kind(&dir, "worker_dead").len(), 1);
+    assert_eq!(of_kind(&dir, "shipped").len(), 1);
+    assert_eq!(count_subject(&fx, "fix(001): polish review fixes"), 1);
+    let polish_sha = sha_of(&fx, "fix(001): polish review fixes");
+    let files = files_of(&fx, &polish_sha);
+    assert!(files.contains(&"src/spawn2.txt".to_string()), "{files:?}");
+    assert!(
+        !files.contains(&"src/orphan-marker.txt".to_string()),
+        "{files:?}"
+    );
+    assert!(!fx.path().join("src/orphan-marker.txt").exists());
+}
+
+#[test]
+fn closeout_gate_red_parks_before_ship_and_answer_reruns_and_ships() {
+    let fx = Fixture::new("closeout-gate-red");
+    fx.chain();
+    fx.script_gate(&["green", "green", "red"]);
+    fx.write_plan(&plan_with(&[step("polish")]));
+    let dir = start(&fx);
+    let blocked = wait_block(&fx, &dir, 90);
+    wait_phase(&fx, &dir, "waiting-owner", 30);
+
+    assert_eq!(blocked["phase"], "pr");
+    assert_eq!(blocked["question"], "Closeout gate red on the polish tip");
+    let entry = block_entry(&fx, "BLOCK-1", "pr");
+    assert_eq!(entry["title"], "Closeout gate red on the polish tip");
+    let body = block_body(&fx, "BLOCK-1");
+    assert!(body.contains("./gate.sh"), "{body}");
+    assert!(body.contains("gates/closeout-1.log"), "{body}");
+    assert!(body.contains("**Happened:**"), "{body}");
+    assert!(body.contains("**Options:**"), "{body}");
+    assert!(body.contains("**Recommended:**"), "{body}");
+    assert!(of_kind(&dir, "shipped").is_empty(), "{:?}", kinds(&dir));
+    assert!(gh_calls(&fx, "pr create").is_empty(), "{:?}", fx.gh_log());
+    assert!(origin_head(&fx, "feat/fixture").is_none());
+
+    let closeout_rows: Vec<_> = db(&fx)
+        .gates(&run_id(&dir))
+        .unwrap()
+        .into_iter()
+        .filter(|g| g.kind == "closeout")
+        .collect();
+    assert_eq!(closeout_rows.len(), 1, "{closeout_rows:?}");
+    assert_eq!(closeout_rows[0].source, "driver");
+    assert_eq!(closeout_rows[0].checkpoint, None);
+    assert_eq!(closeout_rows[0].attempt, Some(1));
+    assert_eq!(closeout_rows[0].cmd, "./gate.sh");
+    assert!(closeout_rows[0].red);
+    assert!(!closeout_rows[0].cached);
+    let closeout_events: Vec<_> = of_kind(&dir, "gate_run")
+        .into_iter()
+        .filter(|e| e["site"] == "closeout")
+        .collect();
+    assert_eq!(closeout_events.len(), 1, "{closeout_events:?}");
+    assert_eq!(closeout_events[0]["log"], "gates/closeout-1.log");
+    assert_eq!(closeout_events[0]["red"], true);
+
+    // scenario/gate is now empty (green); answering without a code change still re-runs (trust_red = false).
+    answer(&fx, "BLOCK-1", "rerun the gate");
+    wait_phase(&fx, &dir, "finished", 90);
+
+    let closeout_rows: Vec<_> = db(&fx)
+        .gates(&run_id(&dir))
+        .unwrap()
+        .into_iter()
+        .filter(|g| g.kind == "closeout")
+        .collect();
+    assert_eq!(closeout_rows.len(), 2, "{closeout_rows:?}");
+    assert_eq!(closeout_rows[1].checkpoint, None);
+    assert_eq!(closeout_rows[1].attempt, Some(2));
+    assert!(!closeout_rows[1].red);
+    assert!(!closeout_rows[1].cached);
+    assert_eq!(of_kind(&dir, "shipped").len(), 1);
+    assert_eq!(gh_calls(&fx, "pr create").len(), 1, "{:?}", fx.gh_log());
+    assert!(origin_head(&fx, "feat/fixture").is_some());
+}
+
+#[test]
+fn closeout_gate_unchanged_polish_tip_uses_cache_and_writes_closeout_row() {
+    let fx = Fixture::new("closeout-gate-cached");
+    fx.chain();
+    fx.write_plan(&plan_with(&[json!({"outcome": "polish", "touch": []})]));
+    let dir = start(&fx);
+    wait_phase(&fx, &dir, "finished", 90);
+
+    assert_eq!(fx.gate_log().len(), 2, "{:?}", fx.gate_log());
+    let closeout_rows: Vec<_> = db(&fx)
+        .gates(&run_id(&dir))
+        .unwrap()
+        .into_iter()
+        .filter(|g| g.kind == "closeout")
+        .collect();
+    assert_eq!(closeout_rows.len(), 1, "{closeout_rows:?}");
+    assert_eq!(closeout_rows[0].source, "driver");
+    assert_eq!(closeout_rows[0].checkpoint, None);
+    assert_eq!(closeout_rows[0].attempt, Some(1));
+    assert!(!closeout_rows[0].red);
+    assert!(closeout_rows[0].cached);
+
+    let cached_events: Vec<_> = of_kind(&dir, "gate_cached")
+        .into_iter()
+        .filter(|e| e["site"] == "closeout")
+        .collect();
+    assert_eq!(cached_events.len(), 1, "{cached_events:?}");
+    assert_eq!(cached_events[0]["red"], false);
+    assert_eq!(report_json(&fx, &dir)["gate_runs"], 3);
+}
+
+#[test]
+fn closeout_gate_final_red_blocks_naming_final_command() {
+    const FINAL_CMD: &str = "./gate.sh --final";
+    let fx = Fixture::new("closeout-gate-final-red");
+    fx.chain();
+    fx.docs(&["gate", "set", "--final", FINAL_CMD]);
+    fx.git(&["add", "docs/project.toml"]);
+    fx.git(&["commit", "-q", "-m", "chore: declare final gate"]);
+    fx.script_gate(&["green", "green", "green", "green", "red"]);
+    fx.write_plan(&plan_with(&[step("polish")]));
+    let dir = start(&fx);
+    let blocked = wait_block(&fx, &dir, 90);
+    wait_phase(&fx, &dir, "waiting-owner", 30);
+
+    assert_eq!(blocked["phase"], "pr");
+    assert_eq!(blocked["question"], "Closeout gate red on the polish tip");
+    let body = block_body(&fx, "BLOCK-1");
+    assert!(body.contains(FINAL_CMD), "{body}");
+    assert!(body.contains("gates/closeout-2.log"), "{body}");
+    assert!(of_kind(&dir, "shipped").is_empty(), "{:?}", kinds(&dir));
+    assert!(gh_calls(&fx, "pr create").is_empty(), "{:?}", fx.gh_log());
+    assert!(origin_head(&fx, "feat/fixture").is_none());
+
+    let closeout_rows: Vec<_> = db(&fx)
+        .gates(&run_id(&dir))
+        .unwrap()
+        .into_iter()
+        .filter(|g| g.kind == "closeout")
+        .collect();
+    assert_eq!(closeout_rows.len(), 2, "{closeout_rows:?}");
+    assert_eq!(closeout_rows[0].cmd, "./gate.sh");
+    assert!(!closeout_rows[0].red);
+    assert_eq!(closeout_rows[0].checkpoint, None);
+    assert_eq!(closeout_rows[1].cmd, FINAL_CMD);
+    assert!(closeout_rows[1].red);
+    assert_eq!(closeout_rows[1].checkpoint, None);
 }

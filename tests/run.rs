@@ -475,6 +475,8 @@ fn run_on_the_clean_fixture_starts_notes_the_judge_lines_then_resumes() {
             "collect_done",
             "polish_spawned",
             "polish_done",
+            "gate_started",
+            "gate_run",
             "shipped",
             "pr_opened",
             "ci_green",

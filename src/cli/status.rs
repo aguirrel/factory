@@ -569,6 +569,7 @@ fn lanes_line(b: &Status) -> String {
 
 struct LastGate {
     n: u32,
+    site: Option<String>,
     attempt: u32,
     red: bool,
     minutes: Option<f64>,
@@ -589,17 +590,24 @@ fn last_gate(events: &[Event]) -> Option<LastGate> {
             attempt,
             red,
             minutes,
+            site,
             ..
         } => Some(LastGate {
             n: *n,
+            site: site.clone(),
             attempt: *attempt,
             red: *red,
             minutes: Some(*minutes),
         }),
         EventKind::GateCached {
-            n, attempt, red, ..
+            n,
+            attempt,
+            red,
+            site,
+            ..
         } => Some(LastGate {
             n: *n,
+            site: site.clone(),
             attempt: *attempt,
             red: *red,
             minutes: None,
@@ -610,10 +618,13 @@ fn last_gate(events: &[Event]) -> Option<LastGate> {
 
 fn checkpoints_line(events: &[Event]) -> String {
     let gate = last_gate(events).map(|g| {
+        let where_ = match g.site.as_deref() {
+            Some(site) => site.to_string(),
+            None => format!("checkpoint {}", g.n),
+        };
         format!(
-            "{} (checkpoint {} attempt {}, {})",
+            "{} ({where_} attempt {}, {})",
             if g.red { "red" } else { "green" },
-            g.n,
             g.attempt,
             g.minutes
                 .map_or("cached".to_string(), |m| format!("{m:.2} min"))
@@ -1058,5 +1069,32 @@ mod tests {
         );
         assert_eq!(last_three(&[]), "none yet");
         assert_eq!(last_three(&[ev(1, EventKind::Unknown)]), "none yet");
+    }
+
+    #[test]
+    fn checkpoints_line_labels_closeout_gate_as_closeout() {
+        let ev = |seq, kind| Event {
+            seq,
+            ts: String::new(),
+            kind,
+        };
+        let events = vec![
+            ev(1, EventKind::CheckpointDone { n: 1, sha: None }),
+            ev(
+                2,
+                EventKind::GateCached {
+                    n: 0,
+                    attempt: 1,
+                    cmd: "./gate.sh".into(),
+                    red: false,
+                    log: "gates/1-1.log".into(),
+                    site: Some("closeout".into()),
+                },
+            ),
+        ];
+        assert_eq!(
+            checkpoints_line(&events),
+            "checkpoints: 1 done · last gate: green (closeout attempt 1, cached)"
+        );
     }
 }

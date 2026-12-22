@@ -100,8 +100,8 @@ fn waiting(ctx: &Ctx) -> Waiting {
         };
         return Waiting::new("driver", label, last);
     }
-    if let Some((e, n, attempt)) = running_gate(events) {
-        return Waiting::new("gate", gate_label(n, attempt), Some(e));
+    if let Some((e, site, n, attempt)) = running_gate(events) {
+        return Waiting::new("gate", gate_label(site, n, attempt), Some(e));
     }
     if let Some(at) = open_collect(events) {
         let e = &events[at];
@@ -154,12 +154,15 @@ fn worker_label(w: &WorkerRef) -> String {
     }
 }
 
-fn gate_label(n: u32, attempt: u32) -> String {
-    format!("checkpoint {n} gate, attempt {attempt}")
+fn gate_label(site: Option<&str>, n: u32, attempt: u32) -> String {
+    match site {
+        Some(site) => format!("{site} gate, attempt {attempt}"),
+        None => format!("checkpoint {n} gate, attempt {attempt}"),
+    }
 }
 
 /// A `gate_started` no result followed.
-fn running_gate(events: &[Event]) -> Option<(&Event, u32, u32)> {
+fn running_gate(events: &[Event]) -> Option<(&Event, Option<&str>, u32, u32)> {
     let e = events.iter().rev().find(|e| {
         matches!(
             e.kind,
@@ -168,8 +171,10 @@ fn running_gate(events: &[Event]) -> Option<(&Event, u32, u32)> {
                 | EventKind::GateCached { .. }
         )
     })?;
-    match e.kind {
-        EventKind::GateStarted { n, attempt, .. } => Some((e, n, attempt)),
+    match &e.kind {
+        EventKind::GateStarted {
+            n, attempt, site, ..
+        } => Some((e, site.as_deref(), *n, *attempt)),
         _ => None,
     }
 }
@@ -238,8 +243,8 @@ fn is_ci(kind: &EventKind) -> bool {
 }
 
 fn stopping(ctx: &Ctx) -> Option<Value> {
-    if let Some((_, n, attempt)) = running_gate(&ctx.events) {
-        return Some(json!({"on": "gate", "what": gate_label(n, attempt)}));
+    if let Some((_, site, n, attempt)) = running_gate(&ctx.events) {
+        return Some(json!({"on": "gate", "what": gate_label(site, n, attempt)}));
     }
     let live = live_workers(ctx);
     (!live.is_empty()).then(|| {
@@ -418,6 +423,29 @@ fn question_reason(ctx: &Ctx, e: &Event) -> Value {
                 .find_map(|g| match &g.kind {
                     EventKind::GateRun { red, log, .. }
                     | EventKind::GateCached { red, log, .. } => Some((*red, log.clone())),
+                    _ => None,
+                });
+            match gate {
+                Some((true, log)) => {
+                    let (log, excerpt) = logged(log);
+                    source("gate", log, excerpt)
+                }
+                _ => source("driver", None, Value::Null),
+            }
+        }
+        EventKind::CloseoutBlocked { phase, .. } if phase == "pr" => {
+            let gate = ctx
+                .events
+                .iter()
+                .rev()
+                .filter(|g| g.seq < e.seq)
+                .find_map(|g| match &g.kind {
+                    EventKind::GateRun { red, log, site, .. }
+                    | EventKind::GateCached { red, log, site, .. }
+                        if site.as_deref() == Some("closeout") =>
+                    {
+                        Some((*red, log.clone()))
+                    }
                     _ => None,
                 });
             match gate {
