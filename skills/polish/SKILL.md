@@ -49,6 +49,8 @@ Two rules override the table. **Anything security-sensitive gets the security pa
 
 **Every reviewer is read-only on the checkout: no `git switch`, no `checkout`, no `stash`, ever.** Reviewers run side by side, and one that moves HEAD to compare against the base branch pulls the tree out from under the others mid-read — it happened. A reviewer that needs the base tree gets a worktree (`git worktree add`), never the shared checkout. Say this in every reviewer's prompt.
 
+**Wait for every reviewer you started — including `/ux`, the security subagent and any fixer — before triage.** In a headless run, ending your turn ends the session, so never end a turn on "waiting on …".
+
 **Local review first**, always. Invoke the `code-review` skill. It has full repository context and its findings are the higher-signal set; leaving the second opinion's findings unread until step 2 also stops their noise from anchoring the local pass.
 
 Its prompt carries a reader's questions, because a rule table cannot ask them. One per surviving added comment, security claims first: does it still match the code beside it, does it sit on the item it describes, does it name only what the tree defines, and would a reader miss it? One per added name: does it point at the plan without a number, like `weights_match_the_prd_formula` or cody's `seedPre025Workspaces`?
@@ -139,10 +141,10 @@ Fix directly when the list fits comfortably in context. If you delegate a long F
 Run the gate:
 
 ```
-factory docs gate --full
+factory docs gate --run --full
 ```
 
-prints it. Without the tool, or when it exits 1, use what `CLAUDE.md` / `AGENTS.md` / `.ai/guidelines/` names — and if nothing names one, say so rather than inventing one. That is a `/gate` job, not a polish job.
+Its exit code is the verdict. Without the tool, or when it exits 1, use what `CLAUDE.md` / `AGENTS.md` / `.ai/guidelines/` names — and if nothing names one, say so rather than inventing one. That is a `/gate` job, not a polish job.
 
 ## 6. Park
 

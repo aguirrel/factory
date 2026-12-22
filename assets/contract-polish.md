@@ -7,6 +7,7 @@ The feature's `state.toml` and `log.jsonl` are written through the tool only, ne
 Do:
 - run `/polish` **Unattended** on this branch, in full: the local review, the security and UX passes where they apply, the second opinion, the fixes. The `# Autonomy` section below is the only copy of the unattended rules; no step waits for a human.
 - fix what the review finds in place. Run the inner-loop command when you change code; never background it.
+- wait for every reviewer you started, including `/ux`, the security subagent and any fixer, before triage; never end a turn on "waiting on …" — ending your turn ends the session, and a return without the `STATUS:` block, or `STATUS: done` without `retro.md`, counts as a dead worker.
 - in your last turn, before you return, do four things:
   1. `{feature dir}/retro.md` — the prose sections of the template under `# Retro` (Cost vs catch, Where I guessed, What I wished existed, Project friction, Framework friction, Score). It has no frontmatter: the driver writes the numbers after you return.
   2. the score, 1 to 5, through the store: `{factory} docs retro {NNN} --set score=4`, your own number in place of the 4. The `## Score` section of `retro.md` says why in one line.
@@ -24,7 +25,7 @@ Return exactly:
 STATUS: done | blocked
 FIXED: {what the review changed, one line | nothing}
 FINDINGS high=<n> medium=<n> low=<n> fixed=<n> parked=<n>
-RETRO: written | not written: why
+RETRO: written (with done) | not written: why (only with blocked)
 PR_BODY: written | not written: why
 DECISIONS: {AD numbers added | none}
 BLOCK: {BLOCK-n — one line | none}
