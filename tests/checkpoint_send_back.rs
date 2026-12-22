@@ -315,7 +315,7 @@ fn a_missing_named_test_blocks_and_a_present_one_closes() {
 
     // 1. Prose run-rows, apostrophes, and non-run rows all reach CheckpointDone.
     {
-        let fx = Fixture::new("named-test-prose-and-exempt");
+        let fx = Fixture::new("named-test-prose-and-non-run");
         fx.chain();
         let table = proof_table(&[
             (

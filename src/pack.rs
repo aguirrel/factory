@@ -1206,7 +1206,11 @@ fn px_widths(line: &str) -> Vec<u32> {
             .chars()
             .next_back()
             .is_none_or(|c| !c.is_ascii_digit() && !c.is_alphabetic());
-        if !prev_ok {
+        let after_separator = line[..start]
+            .strip_suffix([',', '.'])
+            .and_then(|s| s.chars().next_back())
+            .is_some_and(|c| c.is_ascii_digit());
+        if !prev_ok || after_separator {
             continue;
         }
         let after = &line[end..];
@@ -1642,7 +1646,7 @@ mod tests {
             "| FR | Proof on the real surface | Evidence | Human? |\n\
              |---|---|---|---|\n\
              | {key_a} | check at 1280px and 375 px | screenshots | no |\n\
-             | {key_b} | waits 375 ms, checks 1280, 16px, 4000px, a375px, 375pxs, 375  px | log | no |\n\
+             | {key_b} | waits 375 ms, checks 1280, 16px, 4000px, a375px, 375pxs, 375  px, 1,280px, 0.375px | log | no |\n\
              | {key_c} | mobile at 375px | shot at 375 px | no |\n\
              | {key_d} | bounds 239px 240px 3840px 3841px | shots | no |\n"
         );

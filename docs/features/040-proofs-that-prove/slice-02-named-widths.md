@@ -62,3 +62,8 @@ red if: the digit-run match becomes `name.contains("375")`. `13750.png` then cou
 Rows from `prd.md` § QA plan: both **FR-2** rows (`run a_named_width_without_its_capture_is_sent_back`; `run qa_rows_reads_px_widths_only` and `a_capture_counts_for_a_width_only_by_a_whole_digit_run`). Proven below the UI: run each test and keep its transcript.
 
 **Acceptance:** after the checkpoint, each row named here has its test transcript as evidence.
+
+**Code-review fixes (2026-12-22).**
+- `px_widths` read `1,280px` (and `0.375px`) as a 280 (375) width, because the digit run after a `,` or `.` qualified; the row then demanded a capture for a width nobody wrote and could block the run. A run that follows a digit and a `,` or `.` no longer counts; `qa_rows_reads_px_widths_only` pins both spellings.
+- The doc comment on `unproven_rows` said a capture for *one of* the row's widths was enough, while the code requires one per width, and it did not say width gaps come back as `key (375px, …)`. It now states both, and that the capture sits directly in the row's directory.
+- The second-send-back block said "a link or a file counts as missing", wrong for a row whose directory holds a capture but not the width-named one; it now names "a capture not named with a width its row names" too.

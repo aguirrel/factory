@@ -77,3 +77,6 @@ red if: the match stays `*c == "Proof"`. The template-header assertion then gets
 Rows from `prd.md` § QA plan: **FR-1** (`run a_human_row_owes_evidence`) and **FR-3** (`run qa_rows_finds_the_proof_column_by_its_first_word` plus the template-header fixture case). Both are proven below the UI: run each test and keep its transcript.
 
 **Acceptance:** after the checkpoint, each row named here has its test transcript as evidence.
+
+**Code-review fixes (2026-12-22).**
+- The `a_missing_named_test_blocks_and_a_present_one_closes` case-1 fixture was still named `named-test-prose-and-exempt` after its exempt human row left; a reader would look for a row that no longer exists and infer human rows are still exempt. It is now `named-test-prose-and-non-run`.

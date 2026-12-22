@@ -560,7 +560,7 @@ pub fn run(
             }
             if !unproven.is_empty() {
                 happened += &format!(
-                    "`{}/cp-{n}/` holds no evidence for row(s) {rows}; a link or a file counts as missing. \
+                    "`{}/cp-{n}/` holds no evidence for row(s) {rows}; a link, a file, or a capture not named with a width its row names counts as missing. \
                      The disk decides, whatever a record's **Prove:** line says. ",
                     evidence.display()
                 );
@@ -1628,8 +1628,9 @@ fn settle(
 
 pub use crate::evidence::rotate_stale_evidence;
 
-/// The handed rows whose `cp-{n}/<key>/` under `evidence` is missing, empty, or lacks a regular-file capture
-/// whose name carries one of the row's widths as a maximal digit run.
+/// The handed rows whose `cp-{n}/<key>/` under `evidence` is missing or empty, as bare keys, and the rows lacking,
+/// for some of their widths, a regular file directly in that directory whose name carries the width as a whole
+/// digit run, as `key (375px, …)`.
 /// `evidence`, `cp-{n}` and `<key>` must be real directories, not links, and entries must not be links.
 fn unproven_rows(evidence: &Path, n: u32, rows: &[QaRow]) -> Vec<String> {
     let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());

@@ -104,6 +104,7 @@ fn checkpoint_evidence_goes_in_one_directory_per_row_key() {
         "Each row's evidence lives in its own directory, `$FACTORY_EVIDENCE/cp-{n}/<key>/`, where `<key>` is the `key:` the row carries under `# QA rows`",
         "a harness that saves elsewhere copies what it wrote into the row's directory",
         "every handed row left a non-empty directory there, a real directory holding files, not links, and sends the checkpoint back when one did not; a Human row also goes to a person",
+        "A row whose key carries `widths:` also needs, for each width, a regular file directly in its directory, not in a subdirectory, whose name holds that number as a whole digit run (`home-375.png`); a citation file counts for a width only when its name carries it too (`gate-transcript-375.txt`).",
     ] {
         assert_unique_passage("checkpoint Prove step", prove, needle);
     }

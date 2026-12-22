@@ -803,7 +803,7 @@ fn acceptance_lines_name_a_red_if_the_builder_runs() {
         "red if: _(the smallest one-line change to the code under test that breaks the behavior)_",
     );
     let contract = fs::read_to_string(root().join("assets/contract-slice.md")).unwrap();
-    let bullet = "- Red check: for each `red if:`, apply the change, run only the named test, see it red, revert, see it green. Progress lists each as `red if: <test> — red, reverted`. A test that stays green under its mutation is fixed before the slice is done. Mutation runs are not inner-loop runs: they do not count toward the inner loop's runs or reds, its three-attempts rule, or the `INNER:` line.";
+    let bullet = "- Red check: for each `red if:`, apply the change, run only the named test, see it red, revert, see it green. Revert by editing that one change back, never with `git checkout`, `git restore` or `git stash`: the slice's work is uncommitted and goes with it. Green counts only when the run reports the named test passed, not zero tests matched. Progress lists each as `red if: <test> — red, reverted`. A test that stays green under its mutation is fixed before the slice is done. Mutation runs are not inner-loop runs: they do not count toward the inner loop's runs or reds, its three-attempts rule, or the `INNER:` line.";
     assert_unique_passage("assets/contract-slice.md", &contract, bullet);
     assert_unique_passage("assets/contract-slice.md", &contract, "not inner-loop runs");
 }

@@ -81,3 +81,7 @@ red if: the PRD skill line is deleted.
 Rows from `prd.md` § QA plan: **FR-4** and **FR-5** (`run skills_bundle`) and **FR-6** (`run asset_text`). Proven below the UI: run each test target and keep its transcript.
 
 **Acceptance:** after the checkpoint, each row named here has its test transcript as evidence.
+
+**Code-review fixes (2026-12-22).**
+- The checkpoint contract's Prove step described the driver's check as "a non-empty directory" only, so a worker following it could save unnamed captures, nest them in a copied harness folder, or cite the gate with `gate-transcript.txt`, and be sent back then blocked on a row naming widths. It now says a row carrying `widths:` needs, per width, a regular file directly in its directory whose name holds that number, citation files included (`gate-transcript-375.txt`); `checkpoint_evidence_goes_in_one_directory_per_row_key` pins the passage.
+- The slice contract's red check said "revert" without how. The builder's work is uncommitted, so a `git checkout`/`git restore` revert would wipe the slice, and a rerun matching zero tests would read as green. It now says to edit the one change back, never `git checkout`, `git restore` or `git stash`, and that green means the named test reported passed.
