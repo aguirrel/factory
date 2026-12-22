@@ -3,7 +3,15 @@
 **Source**: [`prd.md`](prd.md) → §3 FR-1. **Depends on**: — (independent: touches only `src/docs/gate.rs`, `src/cli/docs.rs`, `src/metrics.rs` and their tests; no other slice writes them)
 **Created**: 2026-12-22
 
-**Progress**: _(written as it lands — what was built, the gate numbers, what a review caught)_
+**Progress**: Built `factory docs gate --run` (`src/cli/docs.rs`, `src/docs/gate.rs`: shared `commands` helper for print and run paths, `memcap::shell_command` in repo root with inherited stdio, first non-zero exit / `128 + signal`, `--run` clash checks and stderr `"no gate declared"`, numeric positional hint) and `is_gate_run` in `src/metrics.rs`, with tests in `tests/docs_lifecycle.rs` and `src/metrics.rs`. Per `BLOCK-1` resolution, updated `tests/harness/mod.rs` so `find_in_path` skips enclosing worker shims and `build_env` mirrors host `PATH` directories without provider CLIs (`Provider::ALL`).
+- Deliberate-red checks (hand-stubbed, then restored green):
+  - `metrics::tests::docs_gate_run_classifies_as_run_gate_and_records_a_worker_row`: failed `left: Run, right: RunGate` at `src/metrics.rs:672` with `is_gate_run` stubbed off.
+  - `gate_run_executes_gate_and_returns_its_status`: failed `left: 0, right: 3` at `tests/docs_lifecycle.rs:289` with `exec_commands` return stubbed to `Ok(0)`.
+  - `gate_run_full_stops_at_first_red_and_runs_final_on_green`: failed `left: 0, right: 4` at `tests/docs_lifecycle.rs:319` with `exec_commands` return stubbed to `Ok(0)`.
+  - `gate_run_rejects_clashing_flags_and_missing_gate`: failed `left: 0, right: 2` on `["gate", "--run", "--inner"]` at `tests/docs_lifecycle.rs:347` with `--run && --inner` guard stubbed off.
+  - `gate_run_numeric_positional_hints_no_feature_number`: failed at `tests/docs_lifecycle.rs:374` (missing `"takes no feature number"`) with the digit check stubbed off.
+- Inner loop: 3 runs, 2 red, 10 min — caught host `/usr/bin/codex` and enclosing worker `git` shim leaking into fixture `PATH` (`tests/preflight.rs:696`, `tests/worker.rs:340,490`, resolved per `BLOCK-1`); final run green (`cargo fmt`, `cargo clippy --all-targets -- -D warnings`, all unit & integration tests pass, 183s).
+- Deliberate deviations: minimal `tests/harness/mod.rs` PATH isolation fix included in slice 01 per `BLOCK-1` resolution.
 
 **Slice**: `factory docs gate --run` executes the gate (`--run --full`: `gate`, then `final`) and exits with the command's status, while every printing form stays byte-for-byte as it is. A numeric positional gets a "takes no feature number" hint. The stream classifier counts `factory docs gate … --run` as a gate run. The skill text that tells polish to use it is slice 04.
 

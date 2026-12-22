@@ -116,6 +116,9 @@ pub fn bash_kind(command: &str, gate: Option<&GateCmds>) -> Kind {
         Some("cat" | "head" | "tail") => return Kind::BashCat,
         _ => {}
     }
+    if is_gate_run(command) {
+        return Kind::RunGate;
+    }
     if let Some(g) = gate {
         let collapsed = collapse(command);
         let hits = |s: &str| !s.is_empty() && collapsed.contains(&collapse(s));
@@ -124,6 +127,28 @@ pub fn bash_kind(command: &str, gate: Option<&GateCmds>) -> Kind {
         }
     }
     Kind::Run
+}
+
+fn is_gate_run(command: &str) -> bool {
+    shell::script(command).commands.iter().any(|c| {
+        let mut words = c.words.iter().map(String::as_str);
+        let first = loop {
+            let Some(w) = words.next() else {
+                return false;
+            };
+            if w != "env" && w != "time" && !shell::is_assignment(w) {
+                break w;
+            }
+        };
+        if shell::program(first) != "factory" {
+            return false;
+        }
+        if words.next() != Some("docs") || words.next() != Some("gate") {
+            return false;
+        }
+        let rest: Vec<&str> = words.take_while(|w| *w != "--").collect();
+        rest.first().copied() != Some("set") && rest.contains(&"--run")
+    })
 }
 
 pub fn first_word(command: &str) -> Option<String> {
@@ -638,6 +663,44 @@ mod tests {
         assert_eq!(k("echo grep"), Kind::Run);
         assert_eq!(k(""), Kind::Run);
         assert_eq!(bash_kind("./gate.sh", None), Kind::Run);
+    }
+
+    #[test]
+    fn docs_gate_run_classifies_as_run_gate_and_records_a_worker_row() {
+        let g = gate();
+        let k = |c: &str| bash_kind(c, Some(&g));
+        assert_eq!(k("factory docs gate --run --full"), Kind::RunGate);
+        assert_eq!(
+            k("cd /r && ~/.cargo/bin/factory docs gate --run"),
+            Kind::RunGate
+        );
+        assert_eq!(
+            k("export CARGO_TARGET_DIR=/lane; factory docs gate --run --full"),
+            Kind::RunGate
+        );
+        assert_eq!(bash_kind("factory docs gate --run", None), Kind::RunGate);
+        assert_eq!(k("factory docs gate --full"), Kind::Run);
+        assert_eq!(k("factory docs gate"), Kind::Run);
+        assert_eq!(k("cat factory docs gate --run"), Kind::BashCat);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let run = Run::create(&tmp.path().join("data"), &repo, "001", None, 1).unwrap();
+        let run_id = run.id().as_str().to_string();
+        let worker_id = run
+            .db()
+            .insert_worker(&run_id, "polish", None, None, "s1", "m", "high", "x")
+            .unwrap();
+        let summary = Summary {
+            tool_uses: vec![bash("factory docs gate --run --full")],
+            ..Default::default()
+        };
+        record_exit(&run, worker_id, &summary).unwrap();
+        let gates = run.db().gates(&run_id).unwrap();
+        assert_eq!(gates.len(), 1);
+        assert_eq!(gates[0].source, "worker");
+        assert_eq!(gates[0].cmd, "factory docs gate --run --full");
     }
 
     #[test]

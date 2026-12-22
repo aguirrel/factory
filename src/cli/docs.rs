@@ -78,7 +78,7 @@ enum Verb {
         #[command(subcommand)]
         action: IdeaVerb,
     },
-    /// The verify gate; `set <cmd>` declares it, `--inner` the fast subset, `--final` the last-checkpoint tier
+    /// The verify gate; `set <cmd>` declares it, `--inner` the fast subset, `--final` the last-checkpoint tier, `--run` executes it
     Gate {
         args: Vec<String>,
         #[arg(long)]
@@ -89,6 +89,8 @@ enum Verb {
         full: bool,
         #[arg(long)]
         candidates: bool,
+        #[arg(long)]
+        run: bool,
     },
     /// Can a run start on this feature? Exits 0 pass, 1 refused, 2 asks
     Preflight {
@@ -324,6 +326,7 @@ fn native(root: &Path, args: &[String], out: &mut dyn Write, err: &mut dyn Write
             final_gate,
             full,
             candidates,
+            run,
         } => crate::docs::gate::run(
             root,
             &args,
@@ -332,6 +335,7 @@ fn native(root: &Path, args: &[String], out: &mut dyn Write, err: &mut dyn Write
                 final_gate,
                 full,
                 candidates,
+                run,
             },
             out,
             err,

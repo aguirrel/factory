@@ -275,6 +275,113 @@ fn factory_docs_gate_full_prints_final_and_a_blank_final_is_invalid() {
     assert!(stderr(&o).contains('#'), "{}", stderr(&o));
 }
 
+#[test]
+fn gate_run_executes_gate_and_returns_its_status() {
+    let fx = Fixture::new("v3-gate-run-status");
+
+    let o = fx.docs_output(&["gate"]);
+    assert_eq!((exit(&o), stdout(&o).as_str()), (0, "./gate.sh\n"));
+    assert_eq!(stderr(&o), "");
+
+    let o = fx.docs_output(&["gate", "set", "exit 3"]);
+    assert_eq!(exit(&o), 0, "{}", stderr(&o));
+    let o = fx.docs_output(&["gate", "--run"]);
+    assert_eq!(exit(&o), 3, "stdout:{} stderr:{}", stdout(&o), stderr(&o));
+    assert!(stderr(&o).contains("! "), "{}", stderr(&o));
+
+    let o = fx.docs_output(&["gate", "set", "printf 'hello-gate\\n' && true"]);
+    assert_eq!(exit(&o), 0, "{}", stderr(&o));
+    let o = fx.docs_output(&["gate", "--run"]);
+    assert_eq!(exit(&o), 0, "{}", stderr(&o));
+    assert_eq!(stdout(&o), "hello-gate\n");
+
+    let o = fx.docs_output(&["gate", "set", "true"]);
+    assert_eq!(exit(&o), 0, "{}", stderr(&o));
+    let o = fx.docs_output(&["gate", "--run"]);
+    assert_eq!(exit(&o), 0, "{}", stderr(&o));
+
+    let o = fx.docs_output(&["gate", "set", "kill -TERM $$"]);
+    assert_eq!(exit(&o), 0, "{}", stderr(&o));
+    let o = fx.docs_output(&["gate", "--run"]);
+    assert_eq!(exit(&o), 143, "stdout:{} stderr:{}", stdout(&o), stderr(&o));
+}
+
+#[test]
+fn gate_run_full_stops_at_first_red_and_runs_final_on_green() {
+    let fx = Fixture::new("v3-gate-run-full");
+
+    assert_eq!(exit(&fx.docs_output(&["gate", "set", "true"])), 0);
+    assert_eq!(
+        exit(&fx.docs_output(&["gate", "set", "--final", "exit 4"])),
+        0
+    );
+    let o = fx.docs_output(&["gate", "--run", "--full"]);
+    assert_eq!(exit(&o), 4, "stdout:{} stderr:{}", stdout(&o), stderr(&o));
+
+    assert_eq!(exit(&fx.docs_output(&["gate", "set", "exit 2"])), 0);
+    assert_eq!(
+        exit(&fx.docs_output(&["gate", "set", "--final", "touch ran-final"])),
+        0
+    );
+    let o = fx.docs_output(&["gate", "--run", "--full"]);
+    assert_eq!(exit(&o), 2, "stdout:{} stderr:{}", stdout(&o), stderr(&o));
+    assert!(!fx.path().join("ran-final").exists());
+
+    assert_eq!(exit(&fx.docs_output(&["gate", "set", "true # comment"])), 0);
+    let o = fx.docs_output(&["gate", "--run", "--full"]);
+    assert_eq!(exit(&o), 0, "stdout:{} stderr:{}", stdout(&o), stderr(&o));
+    assert!(fx.path().join("ran-final").exists());
+}
+
+#[test]
+fn gate_run_rejects_clashing_flags_and_missing_gate() {
+    let fx = Fixture::new("v3-gate-run-errors");
+
+    for args in [
+        &["gate", "--run", "--inner"][..],
+        &["gate", "--run", "--candidates"][..],
+        &["gate", "--run", "--final"][..],
+        &["gate", "set", "--run", "true"][..],
+    ] {
+        let o = fx.docs_output(args);
+        assert_eq!(
+            exit(&o),
+            2,
+            "{args:?} -> stdout:{} stderr:{}",
+            stdout(&o),
+            stderr(&o)
+        );
+        assert_eq!(stdout(&o), "", "{args:?}");
+    }
+
+    edit_project(&fx, "gate = \"./gate.sh\"", "");
+    let o = fx.docs_output(&["gate", "--run"]);
+    assert_eq!(exit(&o), 1, "stdout:{} stderr:{}", stdout(&o), stderr(&o));
+    assert_eq!(stdout(&o), "");
+    assert!(stderr(&o).contains("no gate declared"), "{}", stderr(&o));
+}
+
+#[test]
+fn gate_run_numeric_positional_hints_no_feature_number() {
+    let fx = Fixture::new("v3-gate-run-positional");
+
+    let o = fx.docs_output(&["gate", "039"]);
+    assert_eq!(exit(&o), 2, "stdout:{} stderr:{}", stdout(&o), stderr(&o));
+    assert!(
+        stderr(&o).contains("takes no feature number"),
+        "{}",
+        stderr(&o)
+    );
+
+    let o = fx.docs_output(&["gate", "bogus"]);
+    assert_eq!(exit(&o), 2, "stdout:{} stderr:{}", stdout(&o), stderr(&o));
+    assert!(
+        !stderr(&o).contains("takes no feature number"),
+        "{}",
+        stderr(&o)
+    );
+}
+
 // ── preflight ────────────────────────────────────────────────────────────────
 
 #[test]
