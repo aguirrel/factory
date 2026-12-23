@@ -57,6 +57,7 @@ pub fn tone(kind: &EventKind) -> &'static str {
         | K::CiGreen { .. }
         | K::SliceDone { .. }
         | K::CheckpointDone { .. }
+        | K::BaselineGreen
         | K::PolishDone { .. }
         | K::PrOpened { .. }
         | K::Shipped { .. }
@@ -75,6 +76,7 @@ pub fn tone(kind: &EventKind) -> &'static str {
         | K::SliceCommitted { .. }
         | K::WorkerWroteProtectedFile { .. }
         | K::LogMerged { .. }
+        | K::BaselineWaived { .. }
         | K::CheckpointStarted { .. }
         | K::CheckpointResumed { .. }
         | K::GateStarted { .. }

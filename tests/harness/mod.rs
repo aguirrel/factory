@@ -630,6 +630,8 @@ fn build_env(
         ("FACTORY_REVIEW_PROVIDER".to_string(), "cursor".to_string()),
         // ...and runs every worker on Claude, so no run asks which CLI builds.
         ("FACTORY_WORKER_PROVIDER".to_string(), "claude".to_string()),
+        // ...and skips the gate before the first slice, so a scripted gate outcome is the checkpoint's.
+        ("FACTORY_BASELINE_GATE".to_string(), "off".to_string()),
         // Never the owner's real install receipt: a test binary is always "from source".
         (
             "AXOUPDATER_CONFIG_PATH".to_string(),

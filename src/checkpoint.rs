@@ -166,18 +166,7 @@ pub fn run(
                 let (reds, fixes) = reds_in_a_row(run, n, failed_cmd, &gate)?;
                 if reds >= RED_CAP {
                     let tail = fs::read_to_string(&result.log).unwrap_or_default();
-                    let line = if let Some(cap) = &result.oom_cap {
-                        format!("gate hit its memory cap ({cap})")
-                    } else {
-                        failure_line(run, &result.log).unwrap_or_else(|| {
-                            tail.lines()
-                                .rev()
-                                .map(str::trim)
-                                .find(|l| !l.is_empty())
-                                .unwrap_or("no output")
-                                .to_string()
-                        })
-                    };
+                    let line = red_line(run, &result, &tail);
                     let title = answers::block_title(&format!(
                         "gate red three times at checkpoint {n}: {line}"
                     ));
@@ -620,6 +609,143 @@ pub fn run(
     }
 }
 
+/// Lane 1 builds the first slice, so its gate on the starting commit sees what that slice builds on.
+const BASELINE_LANE: u32 = 1;
+
+/// The gate on the commit the run starts from, before its first slice. A red there is the base's, not the feature's:
+/// it blocks for the owner and never reaches a fix worker. Green, waived, or once a slice started, it never runs
+/// again. `Done` means the slices may start.
+pub fn baseline(
+    run: &mut Run,
+    docs: &Docs,
+    cfg: &Config,
+    board: &Status,
+    out: &mut dyn Write,
+) -> Result<Outcome> {
+    let started = board
+        .slices
+        .iter()
+        .any(|s| s.status.as_deref().is_some_and(|st| st != "pending"));
+    if started
+        || board.ready.is_empty()
+        || !run.state().workers.is_empty()
+        || !crate::config::baseline_gate(cfg)
+    {
+        return Ok(Outcome::Done);
+    }
+    let mut block: Option<String> = None;
+    for e in run.events()? {
+        match e.kind {
+            EventKind::BaselineGreen
+            | EventKind::BaselineWaived { .. }
+            | EventKind::SliceSpawned { .. } => return Ok(Outcome::Done),
+            EventKind::CheckpointBlocked { n: 0, block_id, .. } => block = Some(block_id),
+            _ => {}
+        }
+    }
+    let feature_dir = run.state().repo.join(&board.dir);
+    if let Some(id) = block
+        && let Some(entry) = answers::find(&feature_dir, &id)?
+    {
+        match entry.answers.last() {
+            None => {
+                return Ok(Outcome::Parked {
+                    what: park_line(&id, &entry.title),
+                    id,
+                    fresh: false,
+                });
+            }
+            Some((_, text)) if starts_anyway(text) => {
+                run.emit(EventKind::BaselineWaived {
+                    block_id: id.clone(),
+                })?;
+                say(
+                    out,
+                    &format!("baseline: {id} answered 2 — the slices start on the red gate"),
+                )?;
+                return Ok(Outcome::Done);
+            }
+            Some(_) => {}
+        }
+    }
+    if run.state().stop_requested {
+        return Ok(Outcome::Stopped);
+    }
+    // After an answer the run is still `waiting-owner`; the gate it reruns is the driver's work.
+    if run.state().phase != Phase::Building {
+        run.set_phase(Phase::Building)?;
+    }
+    let gate = docs.gate()?.trim().to_string();
+    let (lane_dir, lane_def) = scheduler::prepare_lane(run, BASELINE_LANE, true, out)?;
+    let result = gate_once(
+        run,
+        &lane_dir,
+        &lane_def.env_for(&lane_dir),
+        &gate,
+        GateSite::Baseline,
+        false,
+        out,
+    )?;
+    if !result.red {
+        run.emit(EventKind::BaselineGreen)?;
+    }
+    run.reload()?;
+    if run.state().stop_requested {
+        return Ok(Outcome::Stopped);
+    }
+    if !result.red {
+        return Ok(Outcome::Done);
+    }
+    let tail = fs::read_to_string(&result.log).unwrap_or_default();
+    let line = red_line(run, &result, &tail);
+    let title = answers::block_title(&format!("gate red before the first slice: {line}"));
+    let quoted: String = crate::pack::tail(&tail, 40)
+        .lines()
+        .map(|l| format!("  {l}\n"))
+        .collect();
+    let base = run
+        .state()
+        .lane_bases
+        .get(&BASELINE_LANE)
+        .cloned()
+        .unwrap_or_default();
+    let branch = run.state().branch.clone().unwrap_or_default();
+    let body = format!(
+        "**Happened:** the gate (`{gate}`) was red in lane {BASELINE_LANE} on `{base}`, the commit the run starts from, \
+         before any slice was built. No fix worker ran: the red is the base's, not this feature's. \
+         The transcript ({log}) ends:\n{quoted}\
+         **Options:**\n\
+         1. fix the base by hand, commit the fix on `{branch}`, answer this block `1` — the gate runs again\n\
+         2. answer this block `2` — the slices start on the red base, and checkpoint 1 treats the red as any red: fix workers, then a block\n\
+         **Recommended:** 1 — at checkpoint 1 a fix worker would change code this feature does not own to turn the gate green.\n",
+        base = short(&base),
+        log = result.log.display(),
+    );
+    let id = answers::add_block(&feature_dir, None, Some("checkpoint"), &title, &body)?;
+    run.emit(EventKind::CheckpointBlocked {
+        n: 0,
+        block_id: id.clone(),
+        question: title.clone(),
+    })?;
+    say(
+        out,
+        &format!("baseline: gate red before the first slice — {id} written to log.jsonl: {line}"),
+    )?;
+    Ok(Outcome::Parked {
+        what: park_line(&id, &title),
+        id,
+        fresh: true,
+    })
+}
+
+/// Option 2 of the red start's block: `2`, alone or followed by anything but a digit.
+fn starts_anyway(answer: &str) -> bool {
+    answer
+        .trim_start()
+        .strip_prefix('2')
+        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 fn await_quota(run: &mut Run, out: &mut dyn Write) -> Result<Option<Outcome>> {
     loop {
         run.reload()?;
@@ -648,6 +774,8 @@ fn await_quota(run: &mut Run, out: &mut dyn Write) -> Result<Option<Outcome>> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GateSite {
+    /// The commit the run starts from, before its first slice.
+    Baseline,
     Checkpoint(u32),
     Closeout,
 }
@@ -655,6 +783,7 @@ pub(crate) enum GateSite {
 impl GateSite {
     fn kind(self) -> &'static str {
         match self {
+            GateSite::Baseline => "baseline",
             GateSite::Checkpoint(_) => "checkpoint",
             GateSite::Closeout => "closeout",
         }
@@ -663,35 +792,35 @@ impl GateSite {
     fn checkpoint(self) -> Option<u32> {
         match self {
             GateSite::Checkpoint(n) => Some(n),
-            GateSite::Closeout => None,
+            GateSite::Baseline | GateSite::Closeout => None,
         }
     }
 
     fn event_n(self) -> u32 {
         match self {
             GateSite::Checkpoint(n) => n,
-            GateSite::Closeout => 0,
+            GateSite::Baseline | GateSite::Closeout => 0,
         }
     }
 
     fn event_site(self) -> Option<String> {
         match self {
             GateSite::Checkpoint(_) => None,
-            GateSite::Closeout => Some("closeout".to_string()),
+            GateSite::Baseline | GateSite::Closeout => Some(self.kind().to_string()),
         }
     }
 
     fn label(self) -> String {
         match self {
             GateSite::Checkpoint(n) => format!("checkpoint {n}"),
-            GateSite::Closeout => "closeout".to_string(),
+            GateSite::Baseline | GateSite::Closeout => self.kind().to_string(),
         }
     }
 
     fn slug(self) -> String {
         match self {
             GateSite::Checkpoint(n) => n.to_string(),
-            GateSite::Closeout => "closeout".to_string(),
+            GateSite::Baseline | GateSite::Closeout => self.kind().to_string(),
         }
     }
 }
@@ -789,7 +918,9 @@ pub(crate) fn gate_once(
         .iter()
         .filter(|g| match site {
             GateSite::Checkpoint(n) => g.checkpoint == Some(n),
-            GateSite::Closeout => g.kind == "closeout" && g.checkpoint.is_none(),
+            GateSite::Baseline | GateSite::Closeout => {
+                g.kind == site.kind() && g.checkpoint.is_none()
+            }
         })
         .count() as u32
         + 1;
@@ -2213,6 +2344,21 @@ fn failure_line(run: &Run, log: &Path) -> Option<String> {
         .map(|l| l.text)
 }
 
+/// What a red gate failed on, for a block's title: the memory cap, the excerpt's first hit, else the last line.
+fn red_line(run: &Run, result: &GateResult, tail: &str) -> String {
+    if let Some(cap) = &result.oom_cap {
+        return format!("gate hit its memory cap ({cap})");
+    }
+    failure_line(run, &result.log).unwrap_or_else(|| {
+        tail.lines()
+            .rev()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("no output")
+            .to_string()
+    })
+}
+
 /// The body of the pack's `# Leaks`; a scan that fails reads `not run`, never a red.
 fn leaks_section(base: &str, scanned: Result<crate::leaks::Report>) -> String {
     match scanned {
@@ -2268,6 +2414,16 @@ mod tests {
             slice: None,
             text: "a".to_string(),
         })
+    }
+
+    #[test]
+    fn only_an_answer_led_by_a_lone_2_starts_on_a_red_base() {
+        for yes in ["2", " 2", "2.", "2 — start anyway", "2, the e2e is flaky"] {
+            assert!(starts_anyway(yes), "{yes:?}");
+        }
+        for no in ["1", "1 — fixed", "20", "22", "fixed it, 2 files", "", "two"] {
+            assert!(!starts_anyway(no), "{no:?}");
+        }
     }
 
     #[test]

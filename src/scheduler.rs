@@ -308,6 +308,24 @@ fn drive_inner(
                 )?;
             }
         }
+        if table.is_empty() {
+            match checkpoint::baseline(run, docs, cfg, &board, out)? {
+                Outcome::Done => {}
+                Outcome::Parked { what, fresh, .. } => {
+                    if fresh {
+                        parked = false;
+                        announced = false;
+                    }
+                    park_with(run, &mut parked, &mut announced, &[], &[], &what, out)?;
+                    slow_tick(run)?;
+                    continue;
+                }
+                Outcome::Stopped => return stopped(run, out),
+                Outcome::Budget { weighted, budget } => {
+                    return quota::park_budget(run, weighted, budget, out);
+                }
+            }
+        }
         let mut free = free_lanes(&board, table);
         // A capped slice here is a kill between its last death or conflict and the flip to `blocked`.
         let mut capped = false;

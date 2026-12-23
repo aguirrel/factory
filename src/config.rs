@@ -17,6 +17,9 @@ pub const DEFAULT_EFFORT: &str = "high";
 #[serde(default)]
 pub struct Config {
     pub budget_weighted_tokens: u64,
+    /// The gate the driver runs on the commit a run starts from, before the first slice: a red there blocks for the
+    /// owner instead of reaching a fix worker. It spends no tokens, only one gate's time. Unset is on; `false` skips it.
+    pub baseline_gate: Option<bool>,
     pub workers: Workers,
     pub source: Option<SourceRepo>,
     pub review: Review,
@@ -241,6 +244,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             budget_weighted_tokens: DEFAULT_BUDGET,
+            baseline_gate: None,
             workers: Workers::default(),
             source: None,
             review: Review::default(),
@@ -326,8 +330,9 @@ pub struct WorkerSources {
     pub effort: Source,
 }
 
-const TOP_KEYS: [&str; 6] = [
+const TOP_KEYS: [&str; 7] = [
     "budget_weighted_tokens",
+    "baseline_gate",
     "workers",
     "source",
     "review",
@@ -352,6 +357,7 @@ const COCKPIT_KEYS: [&str; 1] = ["provider"];
 pub const CI_MODE_ENV: &str = "FACTORY_CI_MODE";
 pub const REVIEW_PROVIDER_ENV: &str = "FACTORY_REVIEW_PROVIDER";
 pub const WORKER_PROVIDER_ENV: &str = "FACTORY_WORKER_PROVIDER";
+pub const BASELINE_GATE_ENV: &str = "FACTORY_BASELINE_GATE";
 
 pub const PROJECT_FILE: &str = "docs/project.toml";
 
@@ -732,6 +738,19 @@ fn ci_mode_from(
             )),
         ),
     }
+}
+
+/// The user's `baseline_gate`, then `FACTORY_BASELINE_GATE` (`off` or `false` skips it), then on.
+pub fn baseline_gate(config: &Config) -> bool {
+    let env = std::env::var(BASELINE_GATE_ENV).ok();
+    baseline_gate_from(config, env.as_deref())
+}
+
+fn baseline_gate_from(config: &Config, env: Option<&str>) -> bool {
+    config.baseline_gate.unwrap_or_else(|| {
+        !env.map(str::trim)
+            .is_some_and(|v| v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("false"))
+    })
 }
 
 /// The reviewer a run gets a second opinion from, fully resolved.
@@ -1752,6 +1771,30 @@ mod tests {
         assert_eq!((mode, source), (None, Source::Default));
         assert!(warning.unwrap().contains(CI_MODE_ENV));
         assert_eq!(resolve_ci_mode(&unset, local), (local, Source::Flag, None));
+    }
+
+    #[test]
+    fn baseline_gate_reads_the_user_file_then_the_env_and_is_on_by_default() {
+        let (cfg, _) = dirs(None, None);
+        let unset = load(cfg.path()).unwrap().config;
+        assert_eq!(unset.baseline_gate, None);
+        assert!(baseline_gate_from(&unset, None));
+        assert!(baseline_gate_from(&unset, Some("on")));
+        assert!(!baseline_gate_from(&unset, Some(" OFF ")));
+        assert!(!baseline_gate_from(&unset, Some("false")));
+
+        let (cfg, _) = dirs(Some("baseline_gate = false\n"), None);
+        let l = load(cfg.path()).unwrap();
+        assert!(l.warnings.is_empty(), "{:?}", l.warnings);
+        assert_eq!(l.config.baseline_gate, Some(false));
+        assert!(!baseline_gate_from(&l.config, None));
+
+        let (cfg, _) = dirs(Some("baseline_gate = true\n"), None);
+        let on = load(cfg.path()).unwrap().config;
+        assert!(baseline_gate_from(&on, Some("off")));
+
+        let (cfg, _) = dirs(Some("baseline_gate = \"no\"\n"), None);
+        assert!(matches!(load(cfg.path()), Err(Error::Toml { .. })));
     }
 
     #[test]

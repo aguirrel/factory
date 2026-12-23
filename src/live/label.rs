@@ -84,6 +84,8 @@ pub fn label(kind: &EventKind) -> String {
             format!("log merged from {}", count(fragments.len(), "fragment"))
         }
         K::MergeRefused { block_id, .. } => format!("log merge refused: {block_id}"),
+        K::BaselineGreen => "gate green before the first slice".to_string(),
+        K::BaselineWaived { block_id } => format!("{block_id}: the run starts on a red gate"),
         K::CheckpointStarted { n, covers } => format!(
             "checkpoint {n} started over {}",
             count(covers.len(), "slice")

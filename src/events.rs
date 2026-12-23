@@ -119,6 +119,12 @@ pub enum EventKind {
         block_id: String,
         detail: String,
     },
+    /// The gate was green on the commit the run started from, before its first slice.
+    BaselineGreen,
+    /// The owner answered the red start's block with option 2: the run starts on that red.
+    BaselineWaived {
+        block_id: String,
+    },
     /// `covers` is the board's `unverified[]`.
     CheckpointStarted {
         n: u32,
@@ -128,7 +134,8 @@ pub enum EventKind {
         n: u32,
         covers: Vec<u32>,
     },
-    /// `log` is relative to the run dir: `gates/<n>-<attempt>.log`, or `gates/closeout-<attempt>.log` when `site` is `"closeout"`.
+    /// `log` is relative to the run dir: `gates/<n>-<attempt>.log`, or `gates/<site>-<attempt>.log` when `site` is
+    /// `"closeout"` or `"baseline"`.
     GateRun {
         n: u32,
         attempt: u32,

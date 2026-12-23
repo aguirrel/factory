@@ -3099,3 +3099,376 @@ fn a_final_command_runs_only_when_every_slice_is_done() {
         assert_eq!(cp2_done.len(), 1, "{cp2_done:?}");
     }
 }
+
+// ── the gate before the first slice ─────────────────────────────────────────
+
+/// The harness turns it off for every other test, so their scripted gates stay the checkpoints'.
+const BASELINE_ENV: &str = "FACTORY_BASELINE_GATE";
+
+fn factory_baseline(fx: &Fixture, args: &[&str]) -> Output {
+    fx.command(BIN)
+        .args(args)
+        .env_remove(BASELINE_ENV)
+        .output()
+        .unwrap()
+}
+
+fn start_baseline(fx: &Fixture) -> PathBuf {
+    let out = factory_baseline(fx, &["run", "001"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    only_run_dir(fx)
+}
+
+/// `(red, cached, attempt)` of each driver gate run on the starting commit.
+fn baseline_rows(fx: &Fixture, dir: &Path) -> Vec<(bool, bool, u32)> {
+    gates(fx, dir)
+        .iter()
+        .filter(|g| g.kind == "baseline")
+        .map(|g| {
+            assert_eq!(g.cmd, "./gate.sh", "{g:?}");
+            assert_eq!(g.checkpoint, None, "{g:?}");
+            (g.red, g.cached, g.attempt.unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn a_red_base_blocks_before_any_worker_and_answer_1_runs_the_gate_again() {
+    let fx = Fixture::new("base-red");
+    fx.chain();
+    let start_sha = sha_of(&fx, "chore: chain the fixture slices");
+    fx.script_gate(&["red"]);
+    fx.write_plan(&[
+        done(),
+        done(),
+        step("checkpoint"),
+        done(),
+        step("checkpoint"),
+    ]);
+    let dir = start_baseline(&fx);
+    wait_phase(&fx, &dir, "waiting-owner", 60);
+
+    assert!(fx.calls().is_empty(), "{:?}", prompts(&fx));
+    assert!(roles(&fx, &dir).is_empty());
+    assert_eq!(fx.slice_status(1), "pending");
+    assert_eq!(baseline_rows(&fx, &dir), [(true, false, 1)]);
+    let ran = fx.gate_log();
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert_eq!(ran[0].pwd, lane_path(&fx, 1));
+    assert_eq!(ran[0].head, start_sha);
+    assert!(dir.join("gates/baseline-1.log").is_file());
+    let title = format!("gate red before the first slice: {FAIL_LINE}");
+    let b = block(&fx, "BLOCK-1");
+    assert_eq!(b["title"], title.as_str(), "{b}");
+    assert_eq!(b["phase"], "checkpoint", "{b}");
+    assert!(b.get("slice").is_none_or(Value::is_null), "{b}");
+    let text = body(&b);
+    for want in [
+        "**Happened:** the gate (`./gate.sh`) was red in lane 1 on `",
+        "No fix worker ran",
+        &format!("  {FAIL_LINE}\n"),
+        "**Options:**\n1. fix the base by hand",
+        "\n2. answer this block `2`",
+        "**Recommended:** 1",
+    ] {
+        assert!(text.contains(want), "{want:?} not in {text}");
+    }
+    let blocked = of_kind(&dir, "checkpoint_blocked");
+    assert_eq!(blocked.len(), 1, "{blocked:?}");
+    assert_eq!(blocked[0]["n"], 0);
+    assert_eq!(blocked[0]["block_id"], "BLOCK-1");
+    assert_eq!(blocked[0]["question"], title.as_str());
+    assert_eq!(
+        kinds_after(&dir, "run_started"),
+        [
+            "gate_started",
+            "gate_run",
+            "checkpoint_blocked",
+            "run_waiting"
+        ]
+    );
+    let run = &of_kind(&dir, "gate_run")[0];
+    assert_eq!(run["site"], "baseline");
+    assert_eq!(run["log"], "gates/baseline-1.log");
+    let driver = state(&dir)["pid"].as_u64().unwrap() as u32;
+    assert!(pid_alive(driver), "driver gone");
+    assert!(
+        driver_log(&dir).contains(&format!(
+            "parked (waiting-owner): checkpoint blocked — {title}: BLOCK-1 in log.jsonl"
+        )),
+        "{}",
+        driver_log(&dir)
+    );
+
+    // The scenario is empty now, so the base reads green; the tree is the same, and the red is not trusted.
+    let out = factory_baseline(&fx, &["answer", "BLOCK-1", "1 — fixed the base by hand"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    wait_phase(&fx, &dir, "finished", 90);
+    assert_eq!(
+        baseline_rows(&fx, &dir),
+        [(true, false, 1), (false, false, 2)]
+    );
+    assert_eq!(
+        kinds_after(&dir, "block_answered")[..4],
+        [
+            "gate_started",
+            "gate_run",
+            "baseline_green",
+            "slice_spawned"
+        ]
+    );
+    assert!(of_kind(&dir, "baseline_waived").is_empty());
+    assert_eq!(
+        prompts(&fx),
+        [
+            build(1),
+            build(2),
+            checkpoint(1),
+            build(3),
+            checkpoint(2),
+            polish()
+        ]
+    );
+    assert_two_checkpoints(&fx, &dir);
+}
+
+#[test]
+fn a_green_base_starts_slice_01_as_before_and_never_runs_the_final_command() {
+    let fx = Fixture::new("base-green");
+    fx.chain();
+    fx.docs(&["gate", "set", "--final", "./gate.sh --final"]);
+    fx.git(&["add", "docs/project.toml"]);
+    fx.git(&["commit", "-q", "-m", "chore: declare final gate"]);
+    let start_sha = sha_of(&fx, "chore: declare final gate");
+    fx.write_plan(&[
+        done(),
+        done(),
+        step("checkpoint"),
+        done(),
+        step("checkpoint"),
+    ]);
+    let dir = start_baseline(&fx);
+    wait_phase(&fx, &dir, "finished", 60);
+
+    assert_eq!(baseline_rows(&fx, &dir), [(false, false, 1)]);
+    assert_eq!(
+        kinds_after(&dir, "run_started")[..4],
+        [
+            "gate_started",
+            "gate_run",
+            "baseline_green",
+            "slice_spawned"
+        ]
+    );
+    let first = &fx.gate_log()[0];
+    assert_eq!(first.pwd, lane_path(&fx, 1));
+    assert_eq!(first.head, start_sha);
+    let runs = of_kind(&dir, "gate_run");
+    let at_base: Vec<&Value> = runs.iter().filter(|r| r["site"] == "baseline").collect();
+    assert_eq!(at_base.len(), 1, "{runs:?}");
+    assert_eq!(at_base[0]["cmd"], "./gate.sh");
+    assert_eq!(at_base[0]["n"], 0);
+    assert!(dir.join("gates/baseline-1.log").is_file());
+    assert!(of_kind(&dir, "checkpoint_blocked").is_empty());
+    let rows = gates(&fx, &dir);
+    assert_eq!(gate_shape(&rows, 1), [(false, false, 1)]);
+    assert_eq!(
+        prompts(&fx),
+        [
+            build(1),
+            build(2),
+            checkpoint(1),
+            build(3),
+            checkpoint(2),
+            polish()
+        ]
+    );
+    assert_two_checkpoints(&fx, &dir);
+}
+
+#[test]
+fn a_red_base_answered_2_starts_the_slices_and_checkpoint_1_meets_its_red() {
+    let fx = Fixture::new("base-waived");
+    fx.chain();
+    fx.script_gate(&["red", "red"]);
+    fx.write_plan(&[
+        done(),
+        done(),
+        step("fix"),
+        step("checkpoint"),
+        done(),
+        step("checkpoint"),
+    ]);
+    let dir = start_baseline(&fx);
+    wait_phase(&fx, &dir, "waiting-owner", 60);
+    assert!(fx.calls().is_empty(), "{:?}", prompts(&fx));
+
+    let out = factory_baseline(&fx, &["answer", "BLOCK-1", "2 — start anyway"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    wait_phase(&fx, &dir, "finished", 90);
+
+    assert_eq!(baseline_rows(&fx, &dir), [(true, false, 1)]);
+    let waived = of_kind(&dir, "baseline_waived");
+    assert_eq!(waived.len(), 1, "{waived:?}");
+    assert_eq!(waived[0]["block_id"], "BLOCK-1");
+    assert!(of_kind(&dir, "baseline_green").is_empty());
+    assert_eq!(
+        kinds_after(&dir, "block_answered")[..2],
+        ["baseline_waived", "slice_spawned"]
+    );
+    let rows = gates(&fx, &dir);
+    assert_eq!(gate_shape(&rows, 1), [(true, false, 1), (false, false, 2)]);
+    assert_eq!(
+        prompts(&fx),
+        [
+            build(1),
+            build(2),
+            fix(1),
+            checkpoint(1),
+            build(3),
+            checkpoint(2),
+            polish()
+        ]
+    );
+    assert_eq!(fx.log_of("block").len(), 1);
+}
+
+#[test]
+fn baseline_gate_false_in_config_runs_no_gate_before_the_first_slice() {
+    let fx = Fixture::new("base-off");
+    fx.chain();
+    let cfg = PathBuf::from(&fx.env()["FACTORY_CONFIG_DIR"]).join("config.toml");
+    fs::write(&cfg, "baseline_gate = false\n").unwrap();
+    // The one red is checkpoint 1's, as before the gate on the starting commit existed.
+    fx.script_gate(&["red"]);
+    fx.write_plan(&[
+        done(),
+        done(),
+        step("fix"),
+        step("checkpoint"),
+        done(),
+        step("checkpoint"),
+    ]);
+    let dir = start_baseline(&fx);
+    wait_phase(&fx, &dir, "finished", 90);
+
+    assert_eq!(baseline_rows(&fx, &dir), []);
+    assert_eq!(kinds_after(&dir, "run_started")[0], "slice_spawned");
+    assert!(
+        of_kind(&dir, "gate_started")
+            .iter()
+            .all(|g| g["site"] != "baseline")
+    );
+    let rows = gates(&fx, &dir);
+    assert_eq!(gate_shape(&rows, 1), [(true, false, 1), (false, false, 2)]);
+    assert_eq!(
+        prompts(&fx),
+        [
+            build(1),
+            build(2),
+            fix(1),
+            checkpoint(1),
+            build(3),
+            checkpoint(2),
+            polish()
+        ]
+    );
+}
+
+#[test]
+fn checkpoint_1_on_the_green_base_tree_reuses_the_base_gate() {
+    let fx = Fixture::new("base-cache");
+    fx.chain();
+    // Slices 01 and 02 touch docs only: checkpoint 1 tests the tree the run started from.
+    fx.write_plan(&[
+        json!({"outcome": "done", "touch": ["docs/notes-1.txt"]}),
+        json!({"outcome": "done", "touch": ["docs/notes-2.txt"]}),
+        step("checkpoint"),
+        done(),
+        step("checkpoint"),
+    ]);
+    let dir = start_baseline(&fx);
+    wait_phase(&fx, &dir, "finished", 60);
+
+    assert_eq!(baseline_rows(&fx, &dir), [(false, false, 1)]);
+    let rows = gates(&fx, &dir);
+    assert_eq!(gate_shape(&rows, 1), [(false, true, 1)]);
+    let cached = of_kind(&dir, "gate_cached");
+    assert_eq!(cached.len(), 1, "{cached:?}");
+    assert_eq!(cached[0]["n"], 1);
+    assert_eq!(cached[0]["log"], "gates/baseline-1.log");
+    assert!(
+        driver_log(&dir).contains(
+            "checkpoint 1: gate attempt 1 cached — green (tree unchanged since gates/baseline-1.log)"
+        ),
+        "{}",
+        driver_log(&dir)
+    );
+    assert_eq!(fx.gate_log().len(), 3, "base, checkpoint 2, closeout");
+}
+
+#[test]
+fn a_run_resumed_past_its_green_base_does_not_gate_it_again() {
+    let fx = Fixture::new("base-resume");
+    fx.chain();
+    fx.write_plan(&[
+        json!({"outcome": "done", "delay_ms": 4000}),
+        done(),
+        done(),
+        step("checkpoint"),
+        done(),
+        step("checkpoint"),
+    ]);
+    let out_path = fx.path().join("scenario/driver.out");
+    let err_path = fx.path().join("scenario/driver.err");
+    let mut cmd = fx.command(BIN);
+    cmd.args(["run", "001", "--foreground"])
+        .env_remove(BASELINE_ENV)
+        .stdin(Stdio::null())
+        .stdout(File::create(&out_path).unwrap())
+        .stderr(File::create(&err_path).unwrap())
+        .process_group(0);
+    let mut child = cmd.spawn().unwrap();
+    let driver = child.id();
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while run_dirs(&fx).len() != 1 || fx.calls().len() != 1 {
+        assert!(
+            Instant::now() < deadline,
+            "no slice 01 worker after 30s: out {}",
+            fs::read_to_string(&out_path).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let dir = only_run_dir(&fx);
+    wait_until(&fx, &dir, "slice 01 under its worker", 20, || {
+        state(&dir)["workers"]
+            .as_array()
+            .is_some_and(|w| w.len() == 1)
+    });
+    let worker = state(&dir)["workers"][0]["pid"].as_u64().unwrap() as u32;
+    assert_eq!(baseline_rows(&fx, &dir), [(false, false, 1)]);
+
+    // SAFETY: a plain kill(2) on the test's own child group.
+    let rc = unsafe { libc::kill(-(driver as i32), libc::SIGKILL) };
+    assert_eq!(rc, 0);
+    let status = child.wait().unwrap();
+    assert!(status.code().is_none(), "killed by signal, got {status}");
+    wait_until(&fx, &dir, "the orphaned worker to be gone", 5, || {
+        !pid_alive(worker)
+    });
+
+    let out = factory_baseline(&fx, &["run", "001"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    assert!(stdout(&out).contains("resumed"), "{}", stdout(&out));
+    wait_phase(&fx, &dir, "finished", 60);
+
+    assert_eq!(baseline_rows(&fx, &dir), [(false, false, 1)]);
+    assert_eq!(count(&kinds(&dir), "baseline_green"), 1);
+    assert_eq!(count(&kinds(&dir), "run_resumed"), 1);
+    assert_eq!(
+        fx.gate_log().len(),
+        4,
+        "base, checkpoints 1 and 2, closeout"
+    );
+}
