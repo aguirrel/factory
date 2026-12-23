@@ -163,6 +163,8 @@ pub fn check(repo: &Path, base_ref: &str, authorized: &[String]) -> Result<Vec<V
 }
 
 fn parse_diff(repo: &Path, base_ref: &str, authorized: &[String], diff: &str) -> Vec<Violation> {
+    let tree_ref = merge_base_for_diff(repo, base_ref).unwrap_or_else(|| base_ref.to_string());
+    let mut added_tests: Option<Vec<Vec<String>>> = None;
     let mut out = Vec::new();
     for chunk in split_diff_files(diff) {
         let Some(path) = path_from_chunk(&chunk) else {
@@ -175,13 +177,21 @@ fn parse_diff(repo: &Path, base_ref: &str, authorized: &[String], diff: &str) ->
             if authorized.iter().any(|a| a == &path) {
                 continue;
             }
+            // A test file moved to a new path keeps every test: that is an edit, not a deletion.
+            let names = file_test_names(repo, &tree_ref, &path);
+            let added = added_tests.get_or_insert_with(|| added_test_files(repo, base_ref));
+            let moved = !names.is_empty() && added.iter().any(|file| contains_all(file, &names));
             push_violation(
                 &mut out,
                 Violation {
                     path: path.clone(),
                     test_name: None,
-                    deleted: true,
-                    kind: Kind::DeletedFile,
+                    deleted: !moved,
+                    kind: if moved {
+                        Kind::Modified
+                    } else {
+                        Kind::DeletedFile
+                    },
                 },
             );
             continue;
@@ -189,6 +199,7 @@ fn parse_diff(repo: &Path, base_ref: &str, authorized: &[String], diff: &str) ->
         if authorized.iter().any(|a| a == &path) {
             continue;
         }
+        let mut still_there: Option<(Vec<String>, Vec<String>)> = None;
         for hunk in hunks_in_chunk(&chunk) {
             let enclosing = enclosing_test_name(repo, base_ref, &path, hunk.old_start, &hunk.ctx);
             let enclosing_authorized = enclosing.as_ref().is_some_and(|name| {
@@ -230,18 +241,31 @@ fn parse_diff(repo: &Path, base_ref: &str, authorized: &[String], diff: &str) ->
             let deleted_names = deleted_test_names(&hunk.removed_lines, &hunk.added_lines);
             let attr_removed = removed_test_attr(&hunk.removed_lines, &hunk.added_lines);
             if !deleted_names.is_empty() {
+                // With -U0 a test that moves inside the file leaves one hunk and enters another:
+                // it is deleted only if the whole file at HEAD has fewer tests by that name.
+                let (base_names, head_names) = still_there.get_or_insert_with(|| {
+                    (
+                        file_test_names(repo, &tree_ref, &path),
+                        file_test_names(repo, "HEAD", &path),
+                    )
+                });
                 for name in deleted_names {
                     let keyed = format!("{path}::{name}");
                     if authorized.iter().any(|a| a == &keyed) {
                         continue;
                     }
+                    let kept = count(head_names, &name) >= count(base_names, &name);
                     push_violation(
                         &mut out,
                         Violation {
                             path: path.clone(),
                             test_name: Some(name),
                             deleted: false,
-                            kind: Kind::DeletedTest,
+                            kind: if kept {
+                                Kind::Modified
+                            } else {
+                                Kind::DeletedTest
+                            },
                         },
                     );
                 }
@@ -859,6 +883,50 @@ fn deleted_test_names(removed: &[String], added: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+fn file_test_names(repo: &Path, rev: &str, path: &str) -> Vec<String> {
+    let spec = format!("{rev}:{path}");
+    let Ok(text) = scheduler::git_ok(repo, &["show", &spec]) else {
+        return Vec::new();
+    };
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    test_decl_names(&lines)
+}
+
+/// Test names of each test file the branch adds, read at HEAD.
+fn added_test_files(repo: &Path, base_ref: &str) -> Vec<Vec<String>> {
+    let range = format!("{base_ref}...HEAD");
+    let Ok(listed) = scheduler::git_ok(
+        repo,
+        &[
+            "-c",
+            "core.quotepath=off",
+            "diff",
+            "--name-only",
+            "--diff-filter=A",
+            "--no-renames",
+            &range,
+        ],
+    ) else {
+        return Vec::new();
+    };
+    listed
+        .lines()
+        .filter(|p| is_test_path(p))
+        .map(|p| file_test_names(repo, "HEAD", p))
+        .filter(|names| !names.is_empty())
+        .collect()
+}
+
+fn count(names: &[String], name: &str) -> usize {
+    names.iter().filter(|n| n.as_str() == name).count()
+}
+
+fn contains_all(haystack: &[String], needles: &[String]) -> bool {
+    needles
+        .iter()
+        .all(|n| count(haystack, n) >= count(needles, n))
 }
 
 /// When a hunk removes a `#[test]` attribute right above a function, look forward a few lines in the base file to name that function.
@@ -1755,5 +1823,92 @@ mod tests {
         assert_eq!(entries[1].flag, Some(log::Flag::Decide));
         assert!(entries[1].body.contains("tests/b.rs::checks_b"));
         assert!(!entries[1].body.contains("tests/a.rs::checks_a"));
+    }
+
+    fn js_repo(files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["config", "user.name", "T"]);
+        git(root, &["config", "user.email", "t@example.invalid"]);
+        for (path, body) in files {
+            let p = root.join(path);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, body).unwrap();
+        }
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-q", "-m", "base"]);
+        let base = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        (d, String::from_utf8_lossy(&base.stdout).trim().to_string())
+    }
+
+    const TWO_TESTS: &str = "describe('x', () => {\n  it('first', () => {\n    expect(1).toBe(1);\n  });\n\n  it('second', () => {\n    expect(2).toBe(2);\n  });\n});\n";
+
+    #[test]
+    fn a_test_moved_inside_its_file_is_an_edit_not_a_deletion() {
+        let (d, base) = js_repo(&[("src/a.spec.ts", TWO_TESTS)]);
+        let root = d.path();
+        fs::write(
+            root.join("src/a.spec.ts"),
+            "describe('x', () => {\n  it('second', async () => {\n    expect(2).toBe(2);\n  });\n\n  it('third', () => {\n    expect(3).toBe(3);\n  });\n\n  it('first', () => {\n    expect(1).toBe(1);\n  });\n});\n",
+        )
+        .unwrap();
+        git(root, &["commit", "-qam", "reorder"]);
+        let v = check(root, &base, &[]).unwrap();
+        assert!(v.iter().all(|x| !x.blocks()), "{v:?}");
+
+        // Control: really dropping `second` still blocks.
+        fs::write(
+            root.join("src/a.spec.ts"),
+            "describe('x', () => {\n  it('third', () => {\n    expect(3).toBe(3);\n  });\n\n  it('first', () => {\n    expect(1).toBe(1);\n  });\n});\n",
+        )
+        .unwrap();
+        git(root, &["commit", "-qam", "drop second"]);
+        let v = check(root, &base, &[]).unwrap();
+        let blocking: Vec<_> = v.iter().filter(|x| x.blocks()).collect();
+        assert_eq!(blocking.len(), 1, "{v:?}");
+        assert_eq!(blocking[0].kind, Kind::DeletedTest);
+        assert_eq!(blocking[0].test_name.as_deref(), Some("second"));
+    }
+
+    #[test]
+    fn a_test_file_moved_with_all_its_tests_is_an_edit_not_a_deletion() {
+        let (d, base) = js_repo(&[("src/a.spec.ts", TWO_TESTS)]);
+        let root = d.path();
+        git(root, &["rm", "-q", "src/a.spec.ts"]);
+        fs::create_dir_all(root.join("src/sub")).unwrap();
+        fs::write(
+            root.join("src/sub/a.spec.ts"),
+            "import { thing } from '../thing';\n\ndescribe('moved', () => {\n  beforeEach(() => thing.reset());\n\n  it('first', async () => {\n    expect(await thing.one()).toBe(1);\n  });\n\n  it('second', async () => {\n    expect(await thing.two()).toBe(2);\n  });\n});\n",
+        )
+        .unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-q", "-m", "move"]);
+        let v = check(root, &base, &[]).unwrap();
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert_eq!(v[0].kind, Kind::Modified);
+        assert_eq!(v[0].path, "src/a.spec.ts");
+        assert!(!v[0].deleted);
+
+        // Control: a move that loses a test still blocks as a deleted file.
+        let (d, base) = js_repo(&[("src/a.spec.ts", TWO_TESTS)]);
+        let root = d.path();
+        git(root, &["rm", "-q", "src/a.spec.ts"]);
+        fs::create_dir_all(root.join("src/sub")).unwrap();
+        fs::write(
+            root.join("src/sub/a.spec.ts"),
+            "describe('x', () => {\n  it('first', () => {\n    expect(1).toBe(1);\n  });\n});\n",
+        )
+        .unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-q", "-m", "move and drop"]);
+        let v = check(root, &base, &[]).unwrap();
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert_eq!(v[0].kind, Kind::DeletedFile);
+        assert!(v[0].blocks());
     }
 }
