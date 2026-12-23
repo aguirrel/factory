@@ -67,7 +67,8 @@ pub fn assert_role_scope(call: &Value) -> &'static str {
     .map(|(_, role)| *role)
     .unwrap_or_else(|| panic!("no role for pack {name}"));
     let narrowed = matches!(role, "build" | "fix" | "merge");
-    for f in ["--strict-mcp-config", "--disable-slash-commands", "--tools"] {
+    assert!(argv.contains(&"--strict-mcp-config"), "{role}: {argv:?}");
+    for f in ["--disable-slash-commands", "--tools"] {
         assert_eq!(argv.contains(&f), narrowed, "{role}: {f} in {argv:?}");
     }
     if narrowed {

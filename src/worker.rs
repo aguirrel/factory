@@ -740,7 +740,8 @@ pub fn hook_command(exe: &Path) -> String {
     format!("{} hook", paths::shell_word(&exe.to_string_lossy()))
 }
 
-// Checkpoint and polish keep the rest: they call skills, subagents and MCP servers.
+// Checkpoint and polish keep skills, subagents and every tool: they review and verify. MCP servers are off for
+// every role (see `spawn`): no stage calls one, and each runs unattended with every permission.
 fn narrowed(role: &str) -> bool {
     matches!(role, "build" | "fix" | "merge")
 }
@@ -891,8 +892,10 @@ impl Worker {
             if let Some(effort) = &cfg.effort {
                 cmd.args(["--effort", effort]);
             }
+            // The user's MCP servers and connectors stay out of every role, not only the narrowed ones.
+            cmd.arg("--strict-mcp-config");
             if narrowed(role) {
-                cmd.args(["--strict-mcp-config", "--disable-slash-commands"])
+                cmd.arg("--disable-slash-commands")
                     .args(["--tools", "Bash,Read,Edit,Write"]);
             }
             cmd.arg("--settings").arg(&settings_file);
